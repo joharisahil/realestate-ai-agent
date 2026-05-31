@@ -1,0 +1,304 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   CSS CUSTOM PROPERTIES — Design Tokens
+   ============================================================ */
+:root {
+  /* Brand Colors */
+  --color-brand: 251 113 133;           /* rose-400 */
+  --color-brand-dark: 244 63 94;        /* rose-500 */
+  --color-accent: 251 191 36;           /* amber-400 */
+  --color-accent-dark: 245 158 11;      /* amber-500 */
+
+  /* Background Scale */
+  --color-bg-base: 9 9 11;             /* zinc-950 */
+  --color-bg-surface: 18 18 20;         /* slightly lighter */
+  --color-bg-elevated: 28 28 32;        /* card backgrounds */
+  --color-bg-overlay: 39 39 42;         /* hover states */
+
+  /* Text Scale */
+  --color-text-primary: 250 250 250;    /* white */
+  --color-text-secondary: 161 161 170; /* zinc-400 */
+  --color-text-muted: 113 113 122;     /* zinc-500 */
+
+  /* Border */
+  --color-border: 39 39 42;             /* zinc-800 */
+  --color-border-strong: 63 63 70;     /* zinc-700 */
+
+  /* Semantic Colors */
+  --color-success: 52 211 153;          /* emerald-400 */
+  --color-warning: 251 191 36;          /* amber-400 */
+  --color-error: 248 113 113;          /* red-400 */
+  --color-info: 96 165 250;            /* blue-400 */
+
+  /* Lead Temperature */
+  --color-hot: 248 113 113;            /* red-400 */
+  --color-warm: 251 146 60;            /* orange-400 */
+  --color-cold: 96 165 250;            /* blue-400 */
+
+  /* Spacing */
+  --bottom-nav-height: 72px;
+  --header-height: 60px;
+
+  /* Radius */
+  --radius: 0.75rem;
+  --radius-sm: 0.5rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+
+  /* Shadows */
+  --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.4);
+  --shadow-elevated: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+
+/* ============================================================
+   BASE STYLES
+   ============================================================ */
+@layer base {
+  * {
+    @apply border-zinc-800;
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-zinc-950 text-zinc-100 antialiased;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  /* Better focus styles */
+  :focus-visible {
+    @apply outline-none ring-2 ring-rose-500 ring-offset-2 ring-offset-zinc-950;
+  }
+
+  /* Scrollbar styling */
+  ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-zinc-900;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-zinc-700 rounded-full;
+  }
+
+  /* Remove number input arrows */
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+/* ============================================================
+   COMPONENT STYLES
+   ============================================================ */
+@layer components {
+
+  /* Glass card effect */
+  .glass-card {
+    @apply bg-zinc-900/60 backdrop-blur-sm border border-zinc-800/60;
+    box-shadow: var(--shadow-card);
+  }
+
+  .glass-card-elevated {
+    @apply bg-zinc-800/40 backdrop-blur-md border border-zinc-700/40;
+    box-shadow: var(--shadow-elevated);
+  }
+
+  /* Gradient text */
+  .gradient-text {
+    @apply bg-gradient-to-r from-rose-400 to-amber-400 bg-clip-text text-transparent;
+  }
+
+  /* Gradient brand background */
+  .gradient-brand {
+    @apply bg-gradient-to-r from-rose-500 to-amber-500;
+  }
+
+  /* Status badge base */
+  .status-badge {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium border;
+  }
+
+  /* Stat card */
+  .stat-card {
+    @apply glass-card rounded-2xl p-4 relative overflow-hidden;
+  }
+
+  /* Page container */
+  .page-container {
+    @apply max-w-screen-xl mx-auto px-4 sm:px-6;
+  }
+
+  /* Mobile-safe bottom padding (accounts for bottom nav) */
+  .page-content {
+    padding-bottom: calc(var(--bottom-nav-height) + 1.5rem);
+    padding-top: calc(var(--header-height) + 1rem);
+  }
+
+  /* Action button (floating) */
+  .fab {
+    @apply fixed bottom-24 right-4 z-40 flex items-center gap-2 rounded-2xl gradient-brand text-white font-semibold px-5 py-3.5 shadow-lg shadow-rose-500/25 active:scale-95 transition-all duration-150;
+  }
+
+  /* Input field */
+  .input-field {
+    @apply w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-rose-500 focus:outline-none focus:ring-1 focus:ring-rose-500 transition-colors;
+  }
+
+  /* Card hover lift effect */
+  .card-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl;
+  }
+
+  /* Skeleton loader */
+  .skeleton {
+    @apply animate-pulse rounded-lg bg-zinc-800;
+  }
+
+  /* Lead temperature dot */
+  .temp-hot::before { content: '🔥'; }
+  .temp-warm::before { content: '☀️'; }
+  .temp-cold::before { content: '❄️'; }
+
+  /* Bottom navigation */
+  .bottom-nav {
+    @apply fixed bottom-0 left-0 right-0 z-50 border-t border-zinc-800 bg-zinc-950/95 backdrop-blur-xl;
+    height: var(--bottom-nav-height);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Top header */
+  .app-header {
+    @apply fixed top-0 left-0 right-0 z-40 border-b border-zinc-800 bg-zinc-950/95 backdrop-blur-xl;
+    height: var(--header-height);
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+/* ============================================================
+   UTILITY STYLES
+   ============================================================ */
+@layer utilities {
+  /* Safe area insets for mobile */
+  .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+  .pt-safe { padding-top: env(safe-area-inset-top); }
+
+  /* Hide scrollbar but keep functionality */
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Text balance for headings */
+  .text-balance { text-wrap: balance; }
+
+  /* Tap highlight removal for mobile */
+  .no-tap-highlight { -webkit-tap-highlight-color: transparent; }
+
+  /* Smooth gradient backgrounds for cards */
+  .bg-gradient-card {
+    background: linear-gradient(135deg, rgba(39,39,42,0.8) 0%, rgba(28,28,32,0.9) 100%);
+  }
+
+  /* Glow effects */
+  .glow-rose { box-shadow: 0 0 20px rgba(244, 63, 94, 0.3); }
+  .glow-amber { box-shadow: 0 0 20px rgba(245, 158, 11, 0.3); }
+  .glow-green { box-shadow: 0 0 20px rgba(52, 211, 153, 0.3); }
+}
+
+/* ============================================================
+   ANIMATIONS
+   ============================================================ */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.8); opacity: 1; }
+  100% { transform: scale(2); opacity: 0; }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.3s ease-out forwards;
+}
+
+.animate-slide-in-right {
+  animation: slideInRight 0.3s ease-out forwards;
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.5s ease-out infinite;
+}
+
+/* Shimmer skeleton */
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(39, 39, 42, 0) 0%,
+    rgba(63, 63, 70, 0.5) 50%,
+    rgba(39, 39, 42, 0) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+/* ============================================================
+   MOBILE PWA SUPPORT
+   ============================================================ */
+@media (display-mode: standalone) {
+  body {
+    overscroll-behavior: none;
+  }
+}
+
+/* Prevent zoom on input focus (iOS) */
+@media screen and (max-width: 768px) {
+  input[type='text'],
+  input[type='email'],
+  input[type='tel'],
+  input[type='number'],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
