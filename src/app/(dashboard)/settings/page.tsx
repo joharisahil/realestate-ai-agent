@@ -45,8 +45,8 @@ export default async function SettingsPage() {
     <div className="animate-fade-in-up space-y-5">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white">Settings</h1>
-        <p className="text-zinc-500 text-sm mt-0.5">
+        <h1 className="text-2xl font-bold text-slate-900">Settings</h1>
+        <p className="text-slate-500 text-sm mt-0.5">
           Manage your personal availability and auto lead assignment settings
         </p>
       </div>

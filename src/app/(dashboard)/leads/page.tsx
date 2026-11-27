@@ -78,8 +78,8 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-white">Leads</h1>
-          <p className="text-zinc-500 text-sm mt-0.5">{totalLeads} total leads</p>
+          <h1 className="text-2xl font-bold text-slate-900">Leads</h1>
+          <p className="text-slate-500 text-sm mt-0.5">{totalLeads} total leads</p>
         </div>
         <Link
           href="/leads/new"
@@ -98,14 +98,14 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
             href={tab.key === 'all' ? '/leads' : `/leads?status=${tab.key}`}
             className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium transition-all ${
               activeStatus === tab.key
-                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                : 'text-zinc-400 bg-zinc-900/60 border border-zinc-800 hover:text-zinc-200'
+                ? 'bg-blue-50 text-blue-600 border border-blue-200'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
             }`}
           >
             {tab.label}
             {tab.count > 0 && (
               <span className={`text-[10px] rounded-full px-1.5 py-0.5 font-bold ${
-                activeStatus === tab.key ? 'bg-rose-500/30 text-rose-300' : 'bg-zinc-800 text-zinc-400'
+                activeStatus === tab.key ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'
               }`}>
                 {tab.count}
               </span>
@@ -116,7 +116,7 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
 
       {/* Search bar */}
       <div className="relative">
-        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
         <form method="GET" action="/leads">
           {status && <input type="hidden" name="status" value={status} />}
           <input

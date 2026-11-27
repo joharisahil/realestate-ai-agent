@@ -7,8 +7,8 @@ export default function PipelineFunnel({ stages }: { stages: PipelineStage[] }) 
   if (total === 0) {
     return (
       <div className="glass-card rounded-2xl p-5">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-4">Pipeline</p>
-        <p className="text-zinc-600 text-sm text-center py-4">No active leads in pipeline</p>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-4">Pipeline</p>
+        <p className="text-slate-500 text-sm text-center py-4">No active leads in pipeline</p>
       </div>
     )
   }
@@ -16,8 +16,8 @@ export default function PipelineFunnel({ stages }: { stages: PipelineStage[] }) 
   return (
     <div className="glass-card rounded-2xl p-5">
       <div className="flex items-center justify-between mb-4">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Active Pipeline</p>
-        <span className="text-xs text-zinc-500">{total} leads</span>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Pipeline</p>
+        <span className="text-xs text-slate-500">{total} leads</span>
       </div>
 
       <div className="space-y-2.5">
@@ -31,12 +31,12 @@ export default function PipelineFunnel({ stages }: { stages: PipelineStage[] }) 
             >
               <div className="flex items-center gap-3">
                 {/* Label */}
-                <p className="text-xs text-zinc-400 w-24 shrink-0 group-hover:text-zinc-200 transition-colors">
+                <p className="text-xs text-slate-600 w-24 shrink-0 group-hover:text-slate-900 transition-colors">
                   {stage.label}
                 </p>
 
                 {/* Bar */}
-                <div className="flex-1 bg-zinc-800 rounded-full h-2 overflow-hidden">
+                <div className="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${stage.color}`}
                     style={{ width: `${Math.max(pct, 2)}%` }}
@@ -45,9 +45,9 @@ export default function PipelineFunnel({ stages }: { stages: PipelineStage[] }) 
 
                 {/* Count */}
                 <div className="flex items-center gap-1.5 w-12 justify-end">
-                  <span className="text-white font-bold text-sm">{stage.count}</span>
+                  <span className="text-slate-900 font-bold text-sm">{stage.count}</span>
                   {pct > 0 && (
-                    <span className="text-zinc-600 text-[10px]">{pct}%</span>
+                    <span className="text-slate-600 text-[10px]">{pct}%</span>
                   )}
                 </div>
               </div>

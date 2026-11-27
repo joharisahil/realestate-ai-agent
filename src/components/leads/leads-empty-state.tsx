@@ -8,8 +8,8 @@ export default function LeadsEmptyState() {
         <UserPlus className="w-8 h-8 text-rose-400" />
       </div>
       <div>
-        <p className="text-white font-semibold">No leads yet</p>
-        <p className="text-zinc-500 text-sm mt-1 max-w-xs">
+        <p className="text-slate-900 font-semibold">No leads yet</p>
+        <p className="text-slate-500 text-sm mt-1 max-w-xs">
           Add your first lead manually or set up lead source integrations to auto-capture leads.
         </p>
       </div>

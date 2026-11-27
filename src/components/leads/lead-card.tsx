@@ -29,12 +29,12 @@ export default function LeadCard({ lead }: LeadCardProps) {
         {/* Top Row: Name + Status */}
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex-1 min-w-0">
-            <h3 className="text-white font-semibold text-sm truncate group-hover:text-rose-300 transition-colors">
+            <h3 className="text-slate-900 font-semibold text-sm truncate group-hover:text-rose-300 transition-colors">
               {lead.full_name}
             </h3>
             <div className="flex items-center gap-1.5 mt-0.5">
-              <Phone className="w-3 h-3 text-zinc-500" />
-              <span className="text-zinc-400 text-xs font-mono">{lead.phone}</span>
+              <Phone className="w-3 h-3 text-slate-500" />
+              <span className="text-slate-500 text-xs font-mono">{lead.phone}</span>
             </div>
           </div>
           <StatusBadge status={lead.status as never} />
@@ -42,14 +42,14 @@ export default function LeadCard({ lead }: LeadCardProps) {
 
         {/* Interest */}
         {lead.interested_in && (
-          <p className="text-zinc-400 text-xs mb-3 truncate">
+          <p className="text-slate-500 text-xs mb-3 truncate">
             🏠 {lead.interested_in}
           </p>
         )}
 
         {/* Budget */}
         {(lead.budget_min || lead.budget_max) && (
-          <p className="text-zinc-400 text-xs mb-3">
+          <p className="text-slate-500 text-xs mb-3">
             💰{' '}
             {lead.budget_min && lead.budget_max
               ? `${formatCurrency(lead.budget_min)} – ${formatCurrency(lead.budget_max)}`
@@ -73,13 +73,13 @@ export default function LeadCard({ lead }: LeadCardProps) {
                 className="w-6 h-6 rounded-full bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center"
                 title={`Assigned to ${lead.profiles.full_name}`}
               >
-                <span className="text-white text-[8px] font-bold">
+                <span className="text-slate-900 text-[8px] font-bold">
                   {getInitials(lead.profiles.full_name)}
                 </span>
               </div>
             )}
 
-            <div className="flex items-center gap-1 text-zinc-600 text-[10px]">
+            <div className="flex items-center gap-1 text-slate-500 text-[10px]">
               <Clock className="w-3 h-3" />
               {formatRelative(lead.created_at)}
             </div>

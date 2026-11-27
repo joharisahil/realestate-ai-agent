@@ -132,10 +132,10 @@ export default function LeadFollowups({
     <div className="glass-card rounded-2xl p-4 space-y-4">
       {/* Title / Action Header */}
       <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-2">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-2">
           <Calendar className="w-3.5 h-3.5" />
           Follow-ups
-          <span className="text-[10px] bg-zinc-800 text-zinc-400 font-bold rounded-full px-1.5 py-0.5">
+          <span className="text-[10px] bg-zinc-800 text-slate-500 font-bold rounded-full px-1.5 py-0.5">
             {pending.length}
           </span>
         </p>
@@ -150,7 +150,7 @@ export default function LeadFollowups({
 
       {/* Pending Follow-ups */}
       {pending.length === 0 ? (
-        <div className="text-center py-6 text-zinc-500 text-xs">
+        <div className="text-center py-6 text-slate-500 text-xs">
           No scheduled follow-ups. Tap Schedule to set one.
         </div>
       ) : (
@@ -169,11 +169,11 @@ export default function LeadFollowups({
                 {/* Header Row */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-zinc-800/80 flex items-center justify-center text-zinc-400 shrink-0 mt-0.5">
+                    <div className="w-8 h-8 rounded-lg bg-zinc-800/80 flex items-center justify-center text-slate-500 shrink-0 mt-0.5">
                       <Icon className="w-4 h-4" />
                     </div>
                     <div>
-                      <p className="text-white text-sm font-semibold leading-tight">
+                      <p className="text-slate-900 text-sm font-semibold leading-tight">
                         {TYPE_LABELS[item.type]}
                       </p>
                       <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border mt-1 ${getDueColor(item.due_at)}`}>
@@ -204,14 +204,14 @@ export default function LeadFollowups({
                         const localISOTime = new Date(defaultSnooze.getTime() - tzOffset).toISOString().slice(0, 16)
                         setSnoozeDate(localISOTime)
                       }}
-                      className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-700 flex items-center justify-center transition-all"
+                      className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 text-slate-500 hover:text-slate-700 hover:bg-zinc-700 flex items-center justify-center transition-all"
                       title="Reschedule"
                     >
                       <Clock className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => handleDelete(item.id)}
-                      className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/20 flex items-center justify-center transition-all"
+                      className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/20 flex items-center justify-center transition-all"
                       title="Cancel follow-up"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -221,7 +221,7 @@ export default function LeadFollowups({
 
                 {/* Optional Instructions */}
                 {item.notes && !isSnoozing && !isCompleting && (
-                  <p className="text-zinc-400 text-xs pl-0.5 whitespace-pre-wrap leading-relaxed border-l border-zinc-800 ml-1">
+                  <p className="text-slate-500 text-xs pl-0.5 whitespace-pre-wrap leading-relaxed border-l border-zinc-800 ml-1">
                     {item.notes}
                   </p>
                 )}
@@ -229,7 +229,7 @@ export default function LeadFollowups({
                 {/* Snooze Input Panel */}
                 {isSnoozing && (
                   <div className="p-3 bg-zinc-950 rounded-xl border border-zinc-800 space-y-2 animate-fade-in">
-                    <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
+                    <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                       Reschedule Follow-up
                     </p>
                     <div className="flex gap-2">
@@ -257,7 +257,7 @@ export default function LeadFollowups({
                 {/* Completion Notes Panel */}
                 {isCompleting && (
                   <div className="p-3 bg-zinc-950 rounded-xl border border-zinc-800 space-y-2 animate-fade-in">
-                    <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
+                    <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                       Add Outcome Notes
                     </p>
                     <textarea
@@ -269,7 +269,7 @@ export default function LeadFollowups({
                     <div className="flex justify-end gap-2 mt-1">
                       <button
                         onClick={() => setCompleteActiveId(null)}
-                        className="px-3 py-1.5 rounded-lg text-xs bg-zinc-900 border border-zinc-850 hover:bg-zinc-800 text-zinc-400 font-semibold"
+                        className="px-3 py-1.5 rounded-lg text-xs bg-zinc-900 border border-zinc-850 hover:bg-zinc-800 text-slate-500 font-semibold"
                       >
                         Cancel
                       </button>
@@ -298,7 +298,7 @@ export default function LeadFollowups({
         <div className="pt-2">
           <button
             onClick={() => setShowCompleted(!showCompleted)}
-            className="w-full flex items-center justify-between text-zinc-500 hover:text-zinc-400 text-xs font-semibold py-1 px-1 border-t border-zinc-900/50"
+            className="w-full flex items-center justify-between text-slate-500 hover:text-slate-500 text-xs font-semibold py-1 px-1 border-t border-zinc-900/50"
           >
             <span>Completed History ({completed.length})</span>
             {showCompleted ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -311,25 +311,25 @@ export default function LeadFollowups({
                 return (
                   <div
                     key={item.id}
-                    className="p-3 rounded-xl bg-zinc-900/20 border border-zinc-900 text-zinc-500 flex gap-2.5 items-start"
+                    className="p-3 rounded-xl bg-zinc-900/20 border border-zinc-900 text-slate-500 flex gap-2.5 items-start"
                   >
-                    <div className="w-7 h-7 rounded-lg bg-zinc-900 flex items-center justify-center text-zinc-600 shrink-0">
+                    <div className="w-7 h-7 rounded-lg bg-zinc-900 flex items-center justify-center text-slate-500 shrink-0">
                       <Icon className="w-3.5 h-3.5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-zinc-400 text-xs font-semibold leading-none flex items-center gap-1">
+                      <p className="text-slate-500 text-xs font-semibold leading-none flex items-center gap-1">
                         {TYPE_LABELS[item.type]}
-                        <span className="text-[10px] bg-zinc-900 text-zinc-600 px-1.5 py-0.5 rounded-full font-bold">
+                        <span className="text-[10px] bg-zinc-900 text-slate-500 px-1.5 py-0.5 rounded-full font-bold">
                           Done
                         </span>
                       </p>
                       {item.notes && (
-                        <p className="text-[11px] text-zinc-500 mt-1 pl-0.5 italic border-l border-zinc-900 leading-normal">
+                        <p className="text-[11px] text-slate-500 mt-1 pl-0.5 italic border-l border-zinc-900 leading-normal">
                           {item.notes}
                         </p>
                       )}
                       {item.completed_at && (
-                        <p className="text-[9px] text-zinc-600 mt-1">
+                        <p className="text-[9px] text-slate-500 mt-1">
                           Done {new Date(item.completed_at).toLocaleDateString()} at {new Date(item.completed_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                         </p>
                       )}

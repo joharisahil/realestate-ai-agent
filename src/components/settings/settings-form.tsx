@@ -90,27 +90,27 @@ export default function SettingsForm({
       {/* ── Section: Agent Availability ───────────────── */}
       <div className="glass-card rounded-2xl p-5 space-y-4">
         <div className="flex items-start gap-3 border-b border-zinc-900 pb-3">
-          <div className="w-8 h-8 rounded-lg bg-zinc-800 flex items-center justify-center text-zinc-400">
+          <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-500">
             <User className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-white font-bold text-sm">Agent Availability</h3>
-            <p className="text-zinc-500 text-xs">Toggle your status for incoming leads</p>
+            <h3 className="text-slate-900 font-bold text-sm">Agent Availability</h3>
+            <p className="text-slate-500 text-xs">Toggle your status for incoming leads</p>
           </div>
         </div>
 
-        <div className="flex items-center justify-between p-3.5 bg-zinc-900/40 rounded-2xl border border-zinc-850">
+        <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-200">
           <div className="space-y-1">
-            <p className="text-white font-semibold text-sm flex items-center gap-2">
+            <p className="text-slate-900 font-semibold text-sm flex items-center gap-2">
               Status:
               <span className={`inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full ${
-                availability ? 'bg-emerald-500/10 text-emerald-400' : 'bg-rose-500/10 text-rose-400'
+                availability ? 'bg-green-100 text-green-600' : 'bg-rose-100 text-rose-700'
               }`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${availability ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
                 {availability ? 'Available (Online)' : 'Unavailable (Busy)'}
               </span>
             </p>
-            <p className="text-zinc-500 text-xs leading-normal">
+            <p className="text-slate-500 text-xs leading-normal">
               {availability
                 ? 'You are active in the routing queue and will receive fresh leads.'
                 : 'Incoming leads will bypass you and route to other available agents.'}
@@ -120,7 +120,7 @@ export default function SettingsForm({
           <button
             onClick={handleAvailabilityToggle}
             disabled={availLoading}
-            className="text-zinc-400 hover:text-white transition-colors shrink-0"
+            className="text-slate-500 hover:text-white transition-colors shrink-0"
           >
             {availLoading ? (
               <Loader2 className="w-8 h-8 animate-spin text-zinc-600" />
@@ -137,18 +137,18 @@ export default function SettingsForm({
       {isAdmin ? (
         <form onSubmit={handleSaveSettings} className="glass-card rounded-2xl p-5 space-y-5">
           <div className="flex items-start gap-3 border-b border-zinc-900 pb-3">
-            <div className="w-8 h-8 rounded-lg bg-zinc-800 flex items-center justify-center text-zinc-400">
+          <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-500">
               <Shield className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-white font-bold text-sm">Lead Assignment & Workload Settings</h3>
-              <p className="text-zinc-500 text-xs">Configure how incoming leads are distributed (Admins/Managers)</p>
+              <h3 className="text-slate-900 font-bold text-sm">Lead Assignment & Workload Settings</h3>
+              <p className="text-slate-500 text-xs">Configure how incoming leads are distributed (Admins/Managers)</p>
             </div>
           </div>
 
           {/* Mode Selection */}
           <div className="space-y-3">
-            <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider block">
+            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
               Distribution Algorithm
             </label>
             
@@ -159,16 +159,16 @@ export default function SettingsForm({
                 onClick={() => setMode('round_robin')}
                 className={`p-4 rounded-2xl border text-left flex gap-3 transition-all ${
                   mode === 'round_robin'
-                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-300 shadow-glow-rose'
-                    : 'bg-zinc-900/40 border-zinc-850 text-zinc-400 hover:border-zinc-700'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                 }`}
               >
                 <div className="w-5 h-5 rounded-full border-2 border-current flex items-center justify-center shrink-0 mt-0.5">
                   {mode === 'round_robin' && <span className="w-2.5 h-2.5 rounded-full bg-current" />}
                 </div>
                 <div>
-                  <p className="text-white font-semibold text-sm">Round Robin (Sequential)</p>
-                  <p className="text-zinc-500 text-xs mt-1 leading-normal">
+                  <p className="text-slate-900 font-semibold text-sm">Round Robin (Sequential)</p>
+                  <p className="text-slate-500 text-xs mt-1 leading-normal">
                     Distributes incoming leads sequentially to available agents. Ensures an equal volume of opportunities over time.
                   </p>
                 </div>
@@ -180,16 +180,16 @@ export default function SettingsForm({
                 onClick={() => setMode('least_busy')}
                 className={`p-4 rounded-2xl border text-left flex gap-3 transition-all ${
                   mode === 'least_busy'
-                    ? 'bg-rose-500/10 border-rose-500/30 text-rose-300 shadow-glow-rose'
-                    : 'bg-zinc-900/40 border-zinc-850 text-zinc-400 hover:border-zinc-700'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                 }`}
               >
                 <div className="w-5 h-5 rounded-full border-2 border-current flex items-center justify-center shrink-0 mt-0.5">
                   {mode === 'least_busy' && <span className="w-2.5 h-2.5 rounded-full bg-current" />}
                 </div>
                 <div>
-                  <p className="text-white font-semibold text-sm">Least Busy (Load Balancing)</p>
-                  <p className="text-zinc-500 text-xs mt-1 leading-normal">
+                  <p className="text-slate-900 font-semibold text-sm">Least Busy (Load Balancing)</p>
+                  <p className="text-slate-500 text-xs mt-1 leading-normal">
                     Routes fresh leads to the active agent who currently holds the lowest amount of active, open client tasks. Prevents agent burnout.
                   </p>
                 </div>
@@ -199,10 +199,10 @@ export default function SettingsForm({
 
           {/* Fallback Agent */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-zinc-400 uppercase tracking-wider block">
+            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
               Emergency Fallback Agent
             </label>
-            <p className="text-zinc-500 text-xs leading-normal">
+            <p className="text-slate-500 text-xs leading-normal">
               If all agents are offline/unavailable, leads will route to this backup agent.
             </p>
             <select

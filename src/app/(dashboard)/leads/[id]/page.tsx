@@ -86,16 +86,16 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       <div className="flex items-center gap-3">
         <Link
           href="/leads"
-          className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 transition-all active:scale-95"
+          className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-slate-500 hover:text-slate-700 hover:border-zinc-700 transition-all active:scale-95"
         >
           <ArrowLeft className="w-4 h-4" />
         </Link>
         <div className="flex-1 min-w-0">
-          <h1 className="text-xl font-bold text-white truncate">{lead.full_name}</h1>
+          <h1 className="text-xl font-bold text-slate-900 truncate">{lead.full_name}</h1>
           <div className="flex items-center gap-2 mt-0.5">
             <SourceBadge source={lead.source} />
             <span className="text-zinc-700">·</span>
-            <span className="text-zinc-500 text-xs">{formatRelative(lead.created_at)}</span>
+            <span className="text-slate-500 text-xs">{formatRelative(lead.created_at)}</span>
           </div>
         </div>
       </div>
@@ -103,29 +103,29 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       {/* Status + Priority + Update */}
       <div className="glass-card rounded-2xl p-4 flex items-center justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs text-zinc-500 font-medium">Status</p>
+          <p className="text-xs text-slate-500 font-medium">Status</p>
           <StatusBadge status={lead.status as never} />
         </div>
         <div className="space-y-1">
-          <p className="text-xs text-zinc-500 font-medium">Priority</p>
+          <p className="text-xs text-slate-500 font-medium">Priority</p>
           <PriorityBadge priority={lead.priority as never} />
         </div>
         <div className="space-y-1">
-          <p className="text-xs text-zinc-500 font-medium">Update</p>
+          <p className="text-xs text-slate-500 font-medium">Update</p>
           <LeadStatusUpdater leadId={lead.id} currentStatus={lead.status} />
         </div>
       </div>
 
       {/* Contact Info */}
       <div className="glass-card rounded-2xl p-4 space-y-3">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Contact</p>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Contact</p>
         <a href={`tel:${lead.phone}`} className="flex items-center gap-3 group">
           <div className="w-9 h-9 rounded-xl bg-emerald-500/10 flex items-center justify-center">
             <Phone className="w-4 h-4 text-emerald-400" />
           </div>
           <div>
-            <p className="text-white font-medium text-sm group-hover:text-emerald-400 transition-colors">{lead.phone}</p>
-            {lead.alternate_phone && <p className="text-zinc-500 text-xs">{lead.alternate_phone}</p>}
+            <p className="text-slate-900 font-medium text-sm group-hover:text-emerald-400 transition-colors">{lead.phone}</p>
+            {lead.alternate_phone && <p className="text-slate-500 text-xs">{lead.alternate_phone}</p>}
           </div>
         </a>
         {lead.email && (
@@ -133,7 +133,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center">
               <Mail className="w-4 h-4 text-blue-400" />
             </div>
-            <p className="text-white text-sm group-hover:text-blue-400 transition-colors">{lead.email}</p>
+            <p className="text-slate-900 text-sm group-hover:text-blue-400 transition-colors">{lead.email}</p>
           </a>
         )}
       </div>
@@ -141,11 +141,11 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       {/* Property Interest */}
       {(lead.interested_in || lead.budget_min || lead.budget_max || lead.location_preference) && (
         <div className="glass-card rounded-2xl p-4 space-y-3">
-          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Property Interest</p>
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Property Interest</p>
           {lead.interested_in && (
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-xl bg-rose-500/10 flex items-center justify-center shrink-0 text-base">🏠</div>
-              <p className="text-white text-sm mt-2">{lead.interested_in}</p>
+              <p className="text-slate-900 text-sm mt-2">{lead.interested_in}</p>
             </div>
           )}
           {(lead.budget_min || lead.budget_max) && (
@@ -153,7 +153,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               <div className="w-9 h-9 rounded-xl bg-amber-500/10 flex items-center justify-center">
                 <IndianRupee className="w-4 h-4 text-amber-400" />
               </div>
-              <p className="text-white text-sm">
+              <p className="text-slate-900 text-sm">
                 {lead.budget_min && lead.budget_max
                   ? `${formatCurrency(lead.budget_min)} – ${formatCurrency(lead.budget_max)}`
                   : lead.budget_min
@@ -167,7 +167,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
               <div className="w-9 h-9 rounded-xl bg-cyan-500/10 flex items-center justify-center">
                 <MapPin className="w-4 h-4 text-cyan-400" />
               </div>
-              <p className="text-white text-sm">{lead.location_preference}</p>
+              <p className="text-slate-900 text-sm">{lead.location_preference}</p>
             </div>
           )}
         </div>
@@ -176,14 +176,14 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       {/* Assigned Agent */}
       {agent && (
         <div className="glass-card rounded-2xl p-4 space-y-3">
-          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Assigned Agent</p>
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Assigned Agent</p>
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center">
-              <span className="text-white text-xs font-bold">{getInitials(agent.full_name)}</span>
+              <span className="text-slate-900 text-xs font-bold">{getInitials(agent.full_name)}</span>
             </div>
             <div>
-              <p className="text-white font-medium text-sm">{agent.full_name}</p>
-              {agent.phone && <p className="text-zinc-500 text-xs">{agent.phone}</p>}
+              <p className="text-slate-900 font-medium text-sm">{agent.full_name}</p>
+              {agent.phone && <p className="text-slate-500 text-xs">{agent.phone}</p>}
             </div>
           </div>
         </div>
@@ -194,7 +194,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
 
       {/* Add Note */}
       <div className="glass-card rounded-2xl p-4 space-y-3">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-2">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-2">
           <MessageSquare className="w-3.5 h-3.5" />
           Add Note
         </p>
@@ -204,7 +204,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       {/* Activity Timeline */}
       {activities && activities.length > 0 && (
         <div className="glass-card rounded-2xl p-4 space-y-4">
-          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-2">
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-2">
             <Clock className="w-3.5 h-3.5" />
             Activity Timeline
           </p>
@@ -215,14 +215,14 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                   {ACTIVITY_ICONS[activity.type] ?? '📋'}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-white text-sm font-medium">{activity.title}</p>
-                  {activity.body && <p className="text-zinc-400 text-xs mt-0.5">{activity.body}</p>}
+                  <p className="text-slate-900 text-sm font-medium">{activity.title}</p>
+                  {activity.body && <p className="text-slate-500 text-xs mt-0.5">{activity.body}</p>}
                   <div className="flex items-center gap-2 mt-1">
                     {activity.profiles?.full_name && (
-                      <span className="text-zinc-600 text-[10px]">{activity.profiles.full_name}</span>
+                      <span className="text-slate-500 text-[10px]">{activity.profiles.full_name}</span>
                     )}
                     <span className="text-zinc-700 text-[10px]">·</span>
-                    <span className="text-zinc-600 text-[10px]">{formatRelative(activity.created_at)}</span>
+                    <span className="text-slate-500 text-[10px]">{formatRelative(activity.created_at)}</span>
                   </div>
                 </div>
               </div>
@@ -234,8 +234,8 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       {/* Notes */}
       {lead.notes && (
         <div className="glass-card rounded-2xl p-4 space-y-2">
-          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Initial Notes</p>
-          <p className="text-zinc-300 text-sm whitespace-pre-wrap">{lead.notes}</p>
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Initial Notes</p>
+          <p className="text-slate-700 text-sm whitespace-pre-wrap">{lead.notes}</p>
         </div>
       )}
     </div>

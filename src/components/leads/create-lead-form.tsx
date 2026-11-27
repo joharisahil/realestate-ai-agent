@@ -26,7 +26,7 @@ const SOURCES = [
 ]
 
 const PRIORITIES = [
-  { value: 'low', label: 'Low', color: 'text-zinc-400' },
+  { value: 'low', label: 'Low', color: 'text-slate-500' },
   { value: 'medium', label: 'Medium', color: 'text-amber-400' },
   { value: 'high', label: 'High', color: 'text-orange-400' },
   { value: 'hot', label: '🔥 Hot', color: 'text-rose-400' },
@@ -82,8 +82,8 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
           <CheckCircle2 className="w-8 h-8 text-emerald-400" />
         </div>
         <div className="text-center">
-          <p className="text-white font-semibold">Lead Created!</p>
-          <p className="text-zinc-400 text-sm mt-1">Auto-assigned to an agent</p>
+          <p className="text-slate-900 font-semibold">Lead Created!</p>
+          <p className="text-slate-500 text-sm mt-1">Auto-assigned to an agent</p>
         </div>
       </motion.div>
     )
@@ -99,17 +99,17 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
       {/* Section: Contact Info */}
       <div className="space-y-1 mb-2">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Contact Info</p>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Contact Info</p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* Full Name */}
         <div className="space-y-1.5 sm:col-span-2">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="full_name">
+          <label className="text-sm font-medium text-slate-700" htmlFor="full_name">
             Full Name <span className="text-rose-500">*</span>
           </label>
           <div className="relative">
-            <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="full_name"
               type="text"
@@ -123,11 +123,11 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
         {/* Phone */}
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="phone">
+          <label className="text-sm font-medium text-slate-700" htmlFor="phone">
             Phone <span className="text-rose-500">*</span>
           </label>
           <div className="relative">
-            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="phone"
               type="tel"
@@ -141,11 +141,11 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
         {/* Alternate Phone */}
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="alternate_phone">
+          <label className="text-sm font-medium text-slate-700" htmlFor="alternate_phone">
             Alternate Phone
           </label>
           <div className="relative">
-            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="alternate_phone"
               type="tel"
@@ -158,11 +158,11 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
         {/* Email */}
         <div className="space-y-1.5 sm:col-span-2">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="email">
-            Email <span className="text-zinc-600 font-normal">(optional)</span>
+          <label className="text-sm font-medium text-slate-700" htmlFor="email">
+            Email <span className="text-slate-500 font-normal">(optional)</span>
           </label>
           <div className="relative">
-            <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="email"
               type="email"
@@ -176,13 +176,13 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
       {/* Section: Lead Details */}
       <div className="space-y-1 pt-2 mb-2">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Lead Details</p>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Lead Details</p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* Source */}
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="source">
+          <label className="text-sm font-medium text-slate-700" htmlFor="source">
             Lead Source
           </label>
           <div className="relative">
@@ -191,13 +191,13 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
                 <option key={s.value} value={s.value}>{s.label}</option>
               ))}
             </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 pointer-events-none" />
+            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
           </div>
         </div>
 
         {/* Priority */}
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="priority">
+          <label className="text-sm font-medium text-slate-700" htmlFor="priority">
             Priority
           </label>
           <div className="relative">
@@ -206,13 +206,13 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
                 <option key={p.value} value={p.value}>{p.label}</option>
               ))}
             </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 pointer-events-none" />
+            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
           </div>
         </div>
 
         {/* Interested In */}
         <div className="space-y-1.5 sm:col-span-2">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="interested_in">
+          <label className="text-sm font-medium text-slate-700" htmlFor="interested_in">
             Interested In
           </label>
           <input
@@ -226,11 +226,11 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
         {/* Budget */}
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="budget_min">
+          <label className="text-sm font-medium text-slate-700" htmlFor="budget_min">
             Budget Min (₹)
           </label>
           <div className="relative">
-            <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="budget_min"
               type="number"
@@ -242,11 +242,11 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="budget_max">
+          <label className="text-sm font-medium text-slate-700" htmlFor="budget_max">
             Budget Max (₹)
           </label>
           <div className="relative">
-            <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="budget_max"
               type="number"
@@ -259,11 +259,11 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
         {/* Location */}
         <div className="space-y-1.5 sm:col-span-2">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="location_preference">
+          <label className="text-sm font-medium text-slate-700" htmlFor="location_preference">
             Location Preference
           </label>
           <div className="relative">
-            <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
             <input
               id="location_preference"
               type="text"
@@ -276,7 +276,7 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
 
         {/* Notes */}
         <div className="space-y-1.5 sm:col-span-2">
-          <label className="text-sm font-medium text-zinc-300" htmlFor="notes">
+          <label className="text-sm font-medium text-slate-700" htmlFor="notes">
             Notes
           </label>
           <textarea

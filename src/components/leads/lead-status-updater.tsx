@@ -39,19 +39,19 @@ export default function LeadStatusUpdater({
   return (
     <div className="relative flex items-center">
       {loading ? (
-        <Loader2 className="w-4 h-4 text-zinc-400 animate-spin" />
+        <Loader2 className="w-4 h-4 text-slate-500 animate-spin" />
       ) : (
         <>
           <select
             defaultValue={currentStatus}
             onChange={handleChange}
-            className="text-xs bg-zinc-800 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-zinc-300 appearance-none pr-6 cursor-pointer hover:border-zinc-600 transition-colors focus:outline-none focus:ring-1 focus:ring-rose-500/50"
+            className="text-xs bg-zinc-800 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-slate-700 appearance-none pr-6 cursor-pointer hover:border-zinc-600 transition-colors focus:outline-none focus:ring-1 focus:ring-rose-500/50"
           >
             {STATUSES.map((s) => (
               <option key={s.value} value={s.value}>{s.label}</option>
             ))}
           </select>
-          <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-zinc-500 pointer-events-none" />
+          <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-500 pointer-events-none" />
         </>
       )}
     </div>

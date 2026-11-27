@@ -29,8 +29,7 @@ function LoginForm() {
     setServerError(null)
     const result = await signInAction(data)
     if (result.success) {
-      router.push(nextPath)
-      router.refresh()
+      window.location.href = nextPath
     } else {
       setServerError(result.error)
     }

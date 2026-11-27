@@ -28,7 +28,7 @@ function loadEnv() {
 
 const env = loadEnv()
 const SUPABASE_URL = env['NEXT_PUBLIC_SUPABASE_URL']
-const SERVICE_KEY = env['SUPABASE_SERVICE_ROLE_KEY']
+const SERVICE_KEY = env['SUPABASE_ACCESS_TOKEN']
 
 // Extract project ref from URL: https://<ref>.supabase.co
 const PROJECT_REF = SUPABASE_URL?.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1]

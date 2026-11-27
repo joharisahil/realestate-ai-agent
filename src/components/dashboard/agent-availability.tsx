@@ -9,8 +9,8 @@ export default function AgentAvailability({ agents }: { agents: AgentStat[] }) {
   return (
     <div className="glass-card rounded-2xl p-5">
       <div className="flex items-center justify-between mb-4">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Team</p>
-        <span className="text-xs text-zinc-500">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Team</p>
+        <span className="text-xs text-slate-500">
           <span className="text-emerald-400 font-semibold">{available}</span>/{agents.length} available
         </span>
       </div>
@@ -29,7 +29,7 @@ export default function AgentAvailability({ agents }: { agents: AgentStat[] }) {
             </div>
 
             {/* Name */}
-            <p className="flex-1 text-sm text-zinc-300 truncate">{agent.full_name}</p>
+            <p className="flex-1 text-sm text-slate-700 truncate">{agent.full_name}</p>
 
             {/* Active leads badge */}
             {agent.lead_count > 0 && (
@@ -40,7 +40,7 @@ export default function AgentAvailability({ agents }: { agents: AgentStat[] }) {
 
             {/* Status */}
             <span className={`text-[10px] font-medium ${
-              agent.is_available ? 'text-emerald-400' : 'text-zinc-600'
+              agent.is_available ? 'text-emerald-400' : 'text-slate-500'
             }`}>
               {agent.is_available ? 'Available' : 'Busy'}
             </span>

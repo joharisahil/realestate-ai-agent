@@ -11,16 +11,16 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-inter)', 'Inter', 'system-ui', 'sans-serif'],
       },
       colors: {
         brand: {
-          DEFAULT: 'rgb(251 113 133)',
-          dark: 'rgb(244 63 94)',
+          DEFAULT: 'rgb(37 99 235)',
+          dark: 'rgb(29 78 216)',
         },
         accent: {
-          DEFAULT: 'rgb(251 191 36)',
-          dark: 'rgb(245 158 11)',
+          DEFAULT: 'rgb(245 158 11)',
+          dark: 'rgb(217 119 6)',
         },
       },
       borderRadius: {
@@ -53,13 +53,13 @@ const config: Config = {
         },
       },
       backgroundImage: {
-        'gradient-brand': 'linear-gradient(135deg, rgb(244 63 94), rgb(245 158 11))',
-        'gradient-dark': 'linear-gradient(135deg, rgb(9 9 11), rgb(28 28 32))',
-        'gradient-card': 'linear-gradient(135deg, rgba(39,39,42,0.8) 0%, rgba(28,28,32,0.9) 100%)',
+        'gradient-brand': 'linear-gradient(135deg, rgb(37 99 235), rgb(29 78 216))',
+        'gradient-dark': 'linear-gradient(135deg, rgb(248 250 252), rgb(241 245 249))',
+        'gradient-card': 'linear-gradient(135deg, rgb(255 255 255), rgb(248 250 252))',
       },
       boxShadow: {
-        card: '0 4px 24px rgba(0, 0, 0, 0.4)',
-        elevated: '0 8px 40px rgba(0, 0, 0, 0.6)',
+        card: '0 1px 3px rgba(15, 23, 42, 0.08)',
+        elevated: '0 10px 25px rgba(15, 23, 42, 0.12)',
         'glow-rose': '0 0 20px rgba(244, 63, 94, 0.3)',
         'glow-amber': '0 0 20px rgba(245, 158, 11, 0.3)',
         'glow-green': '0 0 20px rgba(52, 211, 153, 0.3)',

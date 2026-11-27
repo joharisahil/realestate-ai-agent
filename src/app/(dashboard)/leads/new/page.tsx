@@ -9,13 +9,13 @@ export default function NewLeadPage() {
       <div className="flex items-center gap-3">
         <Link
           href="/leads"
-          className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:border-zinc-700 transition-all active:scale-95"
+          className="w-9 h-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-slate-500 hover:text-slate-700 hover:border-zinc-700 transition-all active:scale-95"
         >
           <ArrowLeft className="w-4 h-4" />
         </Link>
         <div>
-          <h1 className="text-xl font-bold text-white">New Lead</h1>
-          <p className="text-zinc-500 text-sm">Will be auto-assigned to an available agent</p>
+          <h1 className="text-xl font-bold text-slate-900">New Lead</h1>
+          <p className="text-slate-500 text-sm">Will be auto-assigned to an available agent</p>
         </div>
       </div>
 

@@ -14,12 +14,12 @@ const STATUS_CONFIG: Record<Status, { label: string; className: string }> = {
   site_visit_done:        { label: 'Visit Done',        className: 'bg-orange-500/15 text-orange-400 border-orange-500/25' },
   negotiation:            { label: 'Negotiation',       className: 'bg-rose-500/15 text-rose-400 border-rose-500/25' },
   converted:              { label: 'Converted',         className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25' },
-  lost:                   { label: 'Lost',              className: 'bg-zinc-500/15 text-zinc-400 border-zinc-500/25' },
+  lost:                   { label: 'Lost',              className: 'bg-zinc-500/15 text-slate-500 border-zinc-500/25' },
   junk:                   { label: 'Junk',              className: 'bg-red-900/30 text-red-600 border-red-900/40' },
 }
 
 const PRIORITY_CONFIG: Record<Priority, { label: string; className: string; dot: string }> = {
-  low:    { label: 'Low',    className: 'text-zinc-400',   dot: 'bg-zinc-400' },
+  low:    { label: 'Low',    className: 'text-slate-500',   dot: 'bg-zinc-400' },
   medium: { label: 'Medium', className: 'text-amber-400',  dot: 'bg-amber-400' },
   high:   { label: 'High',   className: 'text-orange-400', dot: 'bg-orange-400' },
   hot:    { label: '🔥 Hot', className: 'text-rose-400',   dot: 'bg-rose-400' },
@@ -66,7 +66,7 @@ export function SourceBadge({ source }: { source: string }) {
   const emoji = SOURCE_EMOJI[source] ?? '📋'
   const label = source.charAt(0).toUpperCase() + source.slice(1)
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
+    <span className="inline-flex items-center gap-1 text-xs text-slate-500">
       <span>{emoji}</span>
       {label}
     </span>

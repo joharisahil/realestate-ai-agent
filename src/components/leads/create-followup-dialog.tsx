@@ -10,7 +10,7 @@ const FOLLOWUP_TYPES = [
   { value: 'whatsapp', label: 'WhatsApp', icon: MessageSquare, color: 'text-emerald-400 bg-emerald-500/10' },
   { value: 'email', label: 'Email', icon: Mail, color: 'text-blue-400 bg-blue-500/10' },
   { value: 'site_visit', label: 'Site Visit', icon: Eye, color: 'text-purple-400 bg-purple-500/10' },
-  { value: 'other', label: 'Other Task', icon: Info, color: 'text-zinc-400 bg-zinc-500/10' },
+  { value: 'other', label: 'Other Task', icon: Info, color: 'text-slate-500 bg-zinc-500/10' },
 ]
 
 export default function CreateFollowUpDialog({
@@ -75,12 +75,12 @@ export default function CreateFollowUpDialog({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-900 pb-4 mb-5">
           <div>
-            <h3 className="text-lg font-bold text-white">Schedule Follow-up</h3>
-            <p className="text-zinc-500 text-xs mt-0.5">Plan the next touchpoint with this lead</p>
+            <h3 className="text-lg font-bold text-slate-900">Schedule Follow-up</h3>
+            <p className="text-slate-500 text-xs mt-0.5">Plan the next touchpoint with this lead</p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-zinc-900 text-zinc-400 hover:text-white transition-colors"
+            className="p-1.5 rounded-lg bg-zinc-900 text-slate-500 hover:text-slate-900 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -95,7 +95,7 @@ export default function CreateFollowUpDialog({
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Type Picker */}
           <div>
-            <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-2">
+            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-2">
               Action Type
             </label>
             <div className="grid grid-cols-5 gap-2">
@@ -110,7 +110,7 @@ export default function CreateFollowUpDialog({
                     className={`flex flex-col items-center justify-center p-2.5 rounded-2xl border transition-all ${
                       isSelected
                         ? 'bg-rose-500/10 border-rose-500/40 text-rose-300 shadow-glow-rose'
-                        : 'bg-zinc-900/40 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        : 'bg-zinc-900/40 border-zinc-800 text-slate-500 hover:text-slate-700'
                     }`}
                   >
                     <Icon className="w-5 h-5 mb-1" />
@@ -125,11 +125,11 @@ export default function CreateFollowUpDialog({
 
           {/* Due At */}
           <div>
-            <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-1.5">
+            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">
               Due Date & Time
             </label>
             <div className="relative">
-              <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+              <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
               <input
                 type="datetime-local"
                 value={dueAt}
@@ -142,7 +142,7 @@ export default function CreateFollowUpDialog({
 
           {/* Notes */}
           <div>
-            <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider block mb-1.5">
+            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">
               Instructions / Notes
             </label>
             <textarea
@@ -159,7 +159,7 @@ export default function CreateFollowUpDialog({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-3 rounded-2xl border border-zinc-800 hover:bg-zinc-900 font-semibold text-zinc-300 text-sm transition-all active:scale-[0.98]"
+              className="flex-1 px-4 py-3 rounded-2xl border border-zinc-800 hover:bg-zinc-900 font-semibold text-slate-700 text-sm transition-all active:scale-[0.98]"
             >
               Cancel
             </button>

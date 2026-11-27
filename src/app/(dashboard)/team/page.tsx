@@ -122,13 +122,13 @@ export default function TeamPage() {
   // Role Formatter Labels & Colors
   const formatRole = (role: string) => {
     const map: Record<string, { label: string; style: string }> = {
-      admin: { label: 'Admin / Owner', style: 'bg-rose-500/10 border-rose-500/30 text-rose-400' },
-      sales_manager: { label: 'Sales Manager', style: 'bg-violet-500/10 border-violet-500/30 text-violet-400' },
-      sales_agent: { label: 'Sales Agent', style: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' },
-      field_executive: { label: 'Field Representative', style: 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400' },
-      social_media_manager: { label: 'Social Media Expert', style: 'bg-amber-500/10 border-amber-500/30 text-amber-400' }
+      admin: { label: 'Admin / Owner', style: 'bg-rose-100 border-rose-200 text-rose-700' },
+      sales_manager: { label: 'Sales Manager', style: 'bg-violet-100 border-violet-200 text-violet-700' },
+      sales_agent: { label: 'Sales Agent', style: 'bg-green-100 border-green-200 text-green-700' },
+      field_executive: { label: 'Field Representative', style: 'bg-cyan-100 border-cyan-200 text-cyan-700' },
+      social_media_manager: { label: 'Social Media Expert', style: 'bg-amber-100 border-amber-200 text-amber-700' }
     }
-    return map[role] || { label: role, style: 'bg-zinc-800 border-zinc-700 text-zinc-400' }
+    return map[role] || { label: role, style: 'bg-slate-100 border-slate-200 text-slate-700' }
   }
 
   // Filters members list
@@ -154,8 +154,8 @@ export default function TeamPage() {
       {/* ── Header ────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">Team Registry</h1>
-          <p className="text-zinc-400 text-sm mt-0.5">Manage agents, access controls, and routing parameters</p>
+          <h1 className="text-2xl font-bold text-slate-900">Team Registry</h1>
+          <p className="text-slate-500 text-sm mt-0.5">Manage agents, access controls, and routing parameters</p>
         </div>
 
         {['admin', 'sales_manager'].includes(currentUserRole || '') && (
@@ -176,15 +176,15 @@ export default function TeamPage() {
       {/* ── Metrics Stat Cards ────────────────────────────────── */}
       <div className="grid grid-cols-3 gap-3.5">
         <div className="stat-card">
-          <p className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-1">Total Members</p>
-          <p className="text-2xl font-extrabold text-white">{totalCount}</p>
+          <p className="text-slate-500 text-[10px] uppercase font-bold tracking-wider mb-1">Total Members</p>
+          <p className="text-2xl font-extrabold text-slate-900">{totalCount}</p>
           <div className="absolute top-3 right-3 text-zinc-800">
             <Users className="w-5 h-5" />
           </div>
         </div>
 
         <div className="stat-card">
-          <p className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-1">Active Agents</p>
+          <p className="text-slate-500 text-[10px] uppercase font-bold tracking-wider mb-1">Active Agents</p>
           <p className="text-2xl font-extrabold text-emerald-400">{activeCount}</p>
           <div className="absolute top-3 right-3 text-emerald-950">
             <UserCheck className="w-5 h-5" />
@@ -192,7 +192,7 @@ export default function TeamPage() {
         </div>
 
         <div className="stat-card">
-          <p className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider mb-1">Offline</p>
+          <p className="text-slate-500 text-[10px] uppercase font-bold tracking-wider mb-1">Offline</p>
           <p className="text-2xl font-extrabold text-zinc-450">{offlineCount}</p>
           <div className="absolute top-3 right-3 text-zinc-900">
             <X className="w-5 h-5" />
@@ -204,7 +204,7 @@ export default function TeamPage() {
       <div className="flex flex-col sm:flex-row gap-3">
         {/* Search */}
         <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
           <input
             type="text"
             placeholder="Search by name, email, phone number..."
@@ -218,7 +218,7 @@ export default function TeamPage() {
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}
-          className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-zinc-300 focus:outline-none focus:ring-1 focus:ring-rose-500"
+          className="bg-white border border-slate-300 rounded-xl px-4 py-3 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
         >
           <option value="all">All Roles</option>
           <option value="admin">Owner / Admin</option>
@@ -239,7 +239,7 @@ export default function TeamPage() {
           }`}
         >
           <span>{feedback.msg}</span>
-          <button onClick={() => setFeedback(null)} className="text-zinc-500 hover:text-zinc-300">
+          <button onClick={() => setFeedback(null)} className="text-slate-500 hover:text-slate-700">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -249,10 +249,10 @@ export default function TeamPage() {
       {loading ? (
         <div className="glass-card rounded-2xl p-10 flex flex-col items-center justify-center gap-3">
           <RefreshCw className="w-8 h-8 text-zinc-750 animate-spin" />
-          <p className="text-zinc-500 text-sm">Fetching team data profiles...</p>
+          <p className="text-slate-500 text-sm">Fetching team data profiles...</p>
         </div>
       ) : filteredMembers.length === 0 ? (
-        <div className="glass-card rounded-2xl p-8 text-center text-zinc-500 text-sm">
+        <div className="glass-card rounded-2xl p-8 text-center text-slate-500 text-sm">
           No team members match your filter query.
         </div>
       ) : (
@@ -265,7 +265,7 @@ export default function TeamPage() {
             return (
               <div
                 key={member.id}
-                className="glass-card rounded-2xl p-5 border-zinc-800/80 bg-zinc-900/30 flex flex-col justify-between gap-5 relative overflow-hidden group hover:border-zinc-700/60 transition-all duration-200"
+                className="glass-card bg-white border border-slate-200 shadow-sm rounded-xl p-5 flex flex-col justify-between gap-5 relative overflow-hidden group hover:border-slate-300 transition-all duration-200"
               >
                 {/* Visual Glow */}
                 <div className="absolute inset-0 bg-gradient-to-br from-zinc-800/5 to-transparent pointer-events-none" />
@@ -279,9 +279,9 @@ export default function TeamPage() {
 
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-bold text-white truncate">{member.full_name}</h2>
+                      <h2 className="text-sm font-bold text-slate-900 truncate">{member.full_name}</h2>
                       {isEditingSelf && (
-                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-500">
+                        <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
                           You
                         </span>
                       )}
@@ -298,16 +298,16 @@ export default function TeamPage() {
 
                 {/* Contact Indicators & Availability Controls */}
                 <div className="border-t border-zinc-850/60 pt-4 flex flex-col gap-3">
-                  <div className="space-y-1 text-xs text-zinc-400 font-medium">
+                  <div className="space-y-1 text-xs text-slate-500 font-medium">
                     <div className="flex items-center gap-2 truncate">
-                      <Mail className="w-3.5 h-3.5 text-zinc-550 shrink-0" />
+                      <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <a href={`mailto:${member.email}`} className="hover:text-rose-400 transition-colors truncate">
                         {member.email}
                       </a>
                     </div>
                     {member.phone && (
                       <div className="flex items-center gap-2">
-                        <Phone className="w-3.5 h-3.5 text-zinc-550 shrink-0" />
+                        <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <a href={`tel:${member.phone}`} className="hover:text-rose-400 transition-colors">
                           {member.phone}
                         </a>
@@ -322,7 +322,7 @@ export default function TeamPage() {
                       <button
                         onClick={() => canEdit && handleToggleAvailability(member.id, member.is_available)}
                         disabled={!canEdit}
-                        className={`text-zinc-400 focus:outline-none transition-colors ${
+                        className={`text-slate-500 focus:outline-none transition-colors ${
                           canEdit ? 'hover:text-white cursor-pointer' : 'opacity-50 cursor-not-allowed'
                         }`}
                       >
@@ -333,8 +333,8 @@ export default function TeamPage() {
                         )}
                       </button>
                       <div>
-                        <p className="text-[11px] font-bold text-zinc-300">Call Routing</p>
-                        <p className="text-[9px] text-zinc-500">
+                        <p className="text-[11px] font-bold text-slate-700">Call Routing</p>
+                        <p className="text-[9px] text-slate-500">
                           {member.is_available ? 'Available (Online)' : 'Paused (Offline)'}
                         </p>
                       </div>
@@ -345,7 +345,7 @@ export default function TeamPage() {
                       <select
                         value={member.role}
                         onChange={(e) => handleRoleChange(member.id, e.target.value as any)}
-                        className="bg-zinc-950 border border-zinc-850 rounded-lg py-1 px-2 text-[10px] font-semibold text-zinc-400 focus:outline-none"
+                        className="bg-zinc-950 border border-zinc-850 rounded-lg py-1 px-2 text-[10px] font-semibold text-slate-500 focus:outline-none"
                       >
                         <option value="admin">Owner / Admin</option>
                         <option value="sales_manager">Sales Manager</option>
@@ -374,10 +374,10 @@ export default function TeamPage() {
           
           <div className="glass-card max-w-md w-full rounded-2xl p-6 sm:p-7 border border-zinc-800/80 shadow-2xl relative z-10 space-y-5">
             <div className="flex justify-between items-center">
-              <h2 className="text-base font-bold text-white">Create Team Member</h2>
+              <h2 className="text-base font-bold text-slate-900">Create Team Member</h2>
               <button
                 onClick={() => setShowInviteModal(false)}
-                className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white"
+                className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-slate-500 hover:text-slate-900"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -395,7 +395,7 @@ export default function TeamPage() {
                 <p className="font-bold flex items-center gap-1.5">
                   <Check className="w-4 h-4" /> User Registered Successfully!
                 </p>
-                <p className="text-[10px] text-zinc-400 select-all font-mono break-all leading-normal bg-zinc-950 p-2 rounded mt-1 border border-zinc-900">
+                <p className="text-[10px] text-slate-500 select-all font-mono break-all leading-normal bg-zinc-950 p-2 rounded mt-1 border border-zinc-900">
                   {inviteSuccessMsg}
                 </p>
               </div>
@@ -404,7 +404,7 @@ export default function TeamPage() {
             <form onSubmit={handleInviteSubmit} className="space-y-4">
               {/* Full Name */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Full Name</label>
+                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Full Name</label>
                 <input
                   type="text"
                   required
@@ -417,7 +417,7 @@ export default function TeamPage() {
 
               {/* Email */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Email Address</label>
+                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Email Address</label>
                 <input
                   type="email"
                   required
@@ -430,7 +430,7 @@ export default function TeamPage() {
 
               {/* Phone */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Phone number (with Country Code)</label>
+                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Phone number (with Country Code)</label>
                 <input
                   type="tel"
                   required
@@ -443,11 +443,11 @@ export default function TeamPage() {
 
               {/* Role */}
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Assigned Role</label>
+                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Assigned Role</label>
                 <select
                   value={newRole}
                   onChange={(e: any) => setNewRole(e.target.value)}
-                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-zinc-300 focus:outline-none focus:ring-1 focus:ring-rose-500 w-full"
+                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-500 w-full"
                 >
                   <option value="sales_agent">Sales Agent</option>
                   <option value="sales_manager">Sales Manager</option>

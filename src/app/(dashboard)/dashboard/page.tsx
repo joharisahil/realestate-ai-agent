@@ -53,10 +53,10 @@ export default async function DashboardPage() {
 
       {/* ── Greeting ──────────────────────────────────── */}
       <div>
-        <h1 className="text-2xl font-bold text-white">
+        <h1 className="text-2xl font-bold text-slate-900">
           {greeting}, {firstName} 👋
         </h1>
-        <p className="text-zinc-500 text-sm mt-0.5">
+        <p className="text-slate-500 text-sm mt-0.5">
           Here&apos;s what&apos;s happening with your leads today
         </p>
       </div>
@@ -65,27 +65,27 @@ export default async function DashboardPage() {
       <div className="grid grid-cols-2 gap-3">
         <Link
           href="/leads/new"
-          className="glass-card rounded-2xl p-4 flex items-center gap-3 hover:border-rose-500/40 hover:shadow-glow-rose transition-all active:scale-[0.98] group"
+          className="glass-card bg-white border border-slate-200 shadow-sm rounded-2xl p-4 flex items-center gap-3 hover:border-blue-200 transition-all active:scale-[0.98] group"
         >
           <div className="w-10 h-10 rounded-xl gradient-brand flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
             <UserPlus className="w-5 h-5 text-white" />
           </div>
           <div>
-            <p className="text-white font-semibold text-sm">Add Lead</p>
-            <p className="text-zinc-500 text-xs">Manual entry</p>
+            <p className="text-slate-900 font-semibold text-sm">Add Lead</p>
+            <p className="text-slate-500 text-xs">Manual entry</p>
           </div>
         </Link>
 
         <Link
           href="/leads"
-          className="glass-card rounded-2xl p-4 flex items-center gap-3 hover:border-zinc-600/60 transition-all active:scale-[0.98] group"
+          className="glass-card bg-white border border-slate-200 shadow-sm rounded-2xl p-4 flex items-center gap-3 hover:border-slate-300 transition-all active:scale-[0.98] group"
         >
-          <div className="w-10 h-10 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0 group-hover:bg-zinc-700 transition-colors">
-            <Users className="w-5 h-5 text-zinc-300" />
+          <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0 group-hover:bg-slate-200 transition-colors">
+            <Users className="w-5 h-5 text-slate-600" />
           </div>
           <div>
-            <p className="text-white font-semibold text-sm">All Leads</p>
-            <p className="text-zinc-500 text-xs">{stats.leadsTotal} total</p>
+            <p className="text-slate-900 font-semibold text-sm">All Leads</p>
+            <p className="text-slate-500 text-xs">{stats.leadsTotal} total</p>
           </div>
         </Link>
       </div>
@@ -126,18 +126,18 @@ export default async function DashboardPage() {
       {(stats.convertedThisMonth > 0 || stats.lostThisMonth > 0) && (
         <div className="glass-card rounded-2xl p-5">
           <div className="flex items-center justify-between mb-3">
-            <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
               Conversion Rate
             </p>
-            <span className="text-2xl font-bold text-white">{stats.conversionRate}%</span>
+            <span className="text-2xl font-bold text-slate-900">{stats.conversionRate}%</span>
           </div>
-          <div className="w-full bg-zinc-800 rounded-full h-2.5 overflow-hidden">
+          <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
             <div
               className="h-full rounded-full bg-gradient-to-r from-rose-500 to-emerald-500 transition-all duration-700"
               style={{ width: `${stats.conversionRate}%` }}
             />
           </div>
-          <div className="flex justify-between mt-2 text-xs text-zinc-500">
+          <div className="flex justify-between mt-2 text-xs text-slate-500">
             <span>✅ {stats.convertedThisMonth} converted</span>
             <span>❌ {stats.lostThisMonth} lost</span>
           </div>
@@ -174,21 +174,21 @@ export default async function DashboardPage() {
 
       {/* ── Monthly Summary ───────────────────────────── */}
       <div className="glass-card rounded-2xl p-5">
-        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-4">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-4">
           This Month
         </p>
         <div className="grid grid-cols-3 gap-3 text-center">
           <div>
-            <p className="text-2xl font-bold text-white">{stats.leadsThisMonth}</p>
-            <p className="text-zinc-500 text-xs mt-1">Leads</p>
+            <p className="text-2xl font-bold text-slate-900">{stats.leadsThisMonth}</p>
+            <p className="text-slate-500 text-xs mt-1">Leads</p>
           </div>
-          <div className="border-x border-zinc-800">
+          <div className="border-x border-slate-200">
             <p className="text-2xl font-bold text-emerald-400">{stats.convertedThisMonth}</p>
-            <p className="text-zinc-500 text-xs mt-1">Converted</p>
+            <p className="text-slate-500 text-xs mt-1">Converted</p>
           </div>
           <div>
-            <p className="text-2xl font-bold text-white">{stats.conversionRate}%</p>
-            <p className="text-zinc-500 text-xs mt-1">Rate</p>
+            <p className="text-2xl font-bold text-slate-900">{stats.conversionRate}%</p>
+            <p className="text-slate-500 text-xs mt-1">Rate</p>
           </div>
         </div>
       </div>

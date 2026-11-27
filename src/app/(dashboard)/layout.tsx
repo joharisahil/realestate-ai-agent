@@ -1,7 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
-import AppHeader from '@/components/layout/app-header'
-import BottomNav from '@/components/layout/bottom-nav'
+import DashboardShell from '@/components/layout/dashboard-shell'
 import type { Profile, Organization } from '@/types'
 
 export default async function DashboardLayout({
@@ -29,17 +28,11 @@ export default async function DashboardLayout({
     : { data: null }
 
   return (
-    <div className="min-h-screen bg-zinc-950">
-      <AppHeader
+    <DashboardShell
         userId={user.id}
         userName={profile?.full_name ?? user.email ?? 'User'}
         orgName={org?.name ?? 'Your Organization'}
         avatarUrl={profile?.avatar_url ?? null}
-      />
-      <main className="page-content page-container">
-        {children}
-      </main>
-      <BottomNav />
-    </div>
+        >{children}</DashboardShell>
   )
 }

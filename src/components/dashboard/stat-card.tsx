@@ -13,11 +13,11 @@ interface StatCardProps {
 }
 
 const ACCENT_MAP = {
-  rose:    { icon: 'bg-rose-500/15 text-rose-400',    glow: 'from-rose-500/8',    border: 'hover:border-rose-500/30' },
-  amber:   { icon: 'bg-amber-500/15 text-amber-400',  glow: 'from-amber-500/8',   border: 'hover:border-amber-500/30' },
-  emerald: { icon: 'bg-emerald-500/15 text-emerald-400', glow: 'from-emerald-500/8', border: 'hover:border-emerald-500/30' },
-  blue:    { icon: 'bg-blue-500/15 text-blue-400',    glow: 'from-blue-500/8',    border: 'hover:border-blue-500/30' },
-  purple:  { icon: 'bg-purple-500/15 text-purple-400', glow: 'from-purple-500/8', border: 'hover:border-purple-500/30' },
+  rose:    { icon: 'bg-blue-50 text-blue-700',    glow: 'from-transparent',    border: 'hover:border-blue-200' },
+  amber:   { icon: 'bg-amber-50 text-amber-700',  glow: 'from-transparent',   border: 'hover:border-amber-200' },
+  emerald: { icon: 'bg-emerald-50 text-emerald-700', glow: 'from-transparent', border: 'hover:border-emerald-200' },
+  blue:    { icon: 'bg-blue-50 text-blue-700',    glow: 'from-transparent',    border: 'hover:border-blue-200' },
+  purple:  { icon: 'bg-violet-50 text-violet-700', glow: 'from-transparent', border: 'hover:border-violet-200' },
 }
 
 export default function StatCard({
@@ -48,7 +48,7 @@ export default function StatCard({
       <div className="relative">
         {/* Top row: label + icon */}
         <div className="flex items-start justify-between mb-2">
-          <p className="text-zinc-500 text-xs font-semibold uppercase tracking-wider leading-none">
+          <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider leading-none">
             {label}
           </p>
           {Icon && (
@@ -60,7 +60,7 @@ export default function StatCard({
 
         {/* Value */}
         <p className={cn(
-          'font-bold text-white leading-none',
+          'font-bold text-slate-900 leading-none',
           size === 'lg' ? 'text-4xl' : size === 'sm' ? 'text-xl' : 'text-3xl'
         )}>
           {value}
@@ -72,14 +72,14 @@ export default function StatCard({
             <span className={cn(
               'text-[11px] font-semibold rounded-full px-1.5 py-0.5',
               trend.positive
-                ? 'bg-emerald-500/15 text-emerald-400'
-                : 'bg-red-500/15 text-red-400'
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-red-50 text-red-700'
             )}>
               {trend.positive ? '↑' : '↓'} {Math.abs(trend.value)}%
             </span>
           )}
           {subtext && (
-            <p className="text-zinc-500 text-xs">{subtext}</p>
+            <p className="text-slate-500 text-xs">{subtext}</p>
           )}
         </div>
       </div>

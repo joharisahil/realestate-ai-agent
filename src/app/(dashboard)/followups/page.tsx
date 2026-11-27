@@ -37,8 +37,8 @@ export default async function FollowUpsPage({ searchParams }: FollowUpsPageProps
     <div className="animate-fade-in-up space-y-5">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white">Follow-ups</h1>
-        <p className="text-zinc-500 text-sm mt-0.5">
+        <h1 className="text-2xl font-bold text-slate-900">Follow-ups</h1>
+        <p className="text-slate-500 text-sm mt-0.5">
           Schedule and manage touchpoints to close your active leads
         </p>
       </div>

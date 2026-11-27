@@ -1,91 +1,98 @@
-import { Clock, RefreshCw } from 'lucide-react'
+import Skeleton from '@/components/ui/skeleton'
 
 export default function DashboardLoading() {
   return (
-    <div className="space-y-6 animate-pulse">
-      
-      {/* ── Top Header / Clock Skeleton ───────────────────────── */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div className="space-y-2">
-          {/* Page Title skeleton */}
-          <div className="h-7 w-48 bg-zinc-800 rounded-xl" />
-          {/* Subtitle skeleton */}
-          <div className="h-4 w-64 bg-zinc-900 rounded-lg" />
-        </div>
-
-        {/* Digital Clock card skeleton */}
-        <div className="glass-card rounded-2xl px-5 py-3 flex items-center gap-4 border border-zinc-800/80 w-full md:w-56 shrink-0 shadow-lg bg-zinc-900/40">
-          <div className="w-10 h-10 rounded-xl bg-zinc-850 flex items-center justify-center shrink-0">
-            <Clock className="w-5 h-5 text-zinc-700 animate-spin" style={{ animationDuration: '4s' }} />
-          </div>
-          <div className="space-y-1.5 flex-1">
-            <div className="h-5 w-24 bg-zinc-800 rounded-md" />
-            <div className="h-3 w-32 bg-zinc-850 rounded-sm" />
-          </div>
-        </div>
+    <div aria-label="Loading dashboard" className="space-y-5">
+      <div className="space-y-2">
+        <Skeleton className="h-7 w-56 rounded-lg" />
+        <Skeleton className="h-4 w-72 max-w-full rounded-md" />
       </div>
 
-      {/* ── Tabs Selector skeleton ──────────────────────────────── */}
-      <div className="h-9 w-60 bg-zinc-900/50 rounded-xl border border-zinc-800/60" />
-
-      {/* ── Main Stat Grid skeletons ──────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="glass-card rounded-2xl p-4.5 border border-zinc-800/80 bg-zinc-900/30 relative overflow-hidden space-y-3.5">
-            <div className="flex justify-between items-center">
-              <div className="h-3.5 w-20 bg-zinc-800 rounded-md" />
-              <div className="w-7 h-7 rounded-lg bg-zinc-850" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {[0, 1].map((item) => (
+          <div key={item} className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <Skeleton className="h-10 w-10 rounded-xl" />
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-24 rounded-md" />
+              <Skeleton className="h-3 w-20 rounded-md" />
             </div>
-            <div className="h-7 w-12 bg-zinc-750 rounded-lg" />
-            <div className="absolute inset-0 bg-gradient-to-br from-zinc-800/5 to-transparent pointer-events-none" />
           </div>
         ))}
       </div>
 
-      {/* ── Main Body Double Columns skeletons ────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Large Left Column skeleton */}
-        <div className="lg:col-span-2 space-y-6">
-          <div className="glass-card rounded-2xl p-6 border border-zinc-800/80 bg-zinc-900/25 space-y-4">
-            <div className="flex justify-between items-center">
-              <div className="h-4.5 w-40 bg-zinc-800 rounded-md" />
-              <div className="h-3 w-16 bg-zinc-850 rounded-md" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((item) => (
+          <div key={item} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <Skeleton className="h-3 w-24 rounded-md" />
+            <Skeleton className="mt-3 h-8 w-16 rounded-lg" />
+            <Skeleton className="mt-2 h-3 w-28 rounded-md" />
+          </div>
+        ))}
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex items-center justify-between gap-4">
+          <Skeleton className="h-3 w-28 rounded-md" />
+          <Skeleton className="h-7 w-14 rounded-md" />
+        </div>
+        <Skeleton className="mt-4 h-2.5 w-full rounded-full" />
+        <div className="mt-3 flex justify-between">
+          <Skeleton className="h-3 w-24 rounded-md" />
+          <Skeleton className="h-3 w-16 rounded-md" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-5 flex items-center justify-between">
+              <Skeleton className="h-4 w-32 rounded-md" />
+              <Skeleton className="h-3 w-16 rounded-md" />
             </div>
-            
-            {/* Long visual rows represent charts/forms */}
-            <div className="space-y-3 pt-2">
-              <div className="h-16 w-full bg-zinc-950/40 border border-zinc-850 rounded-2xl" />
-              <div className="h-16 w-full bg-zinc-950/40 border border-zinc-850 rounded-2xl" />
-              <div className="h-28 w-full bg-zinc-950/40 border border-zinc-850 rounded-2xl flex items-center justify-center">
-                <RefreshCw className="w-6 h-6 text-zinc-850 animate-spin" />
-              </div>
+            <div className="space-y-4">
+              {[0, 1, 2, 3, 4].map((item) => (
+                <div key={item} className="flex items-center gap-3">
+                  <Skeleton className="h-3 w-20 rounded-md" />
+                  <Skeleton className="h-2 flex-1 rounded-full" />
+                  <Skeleton className="h-3 w-10 rounded-md" />
+                </div>
+              ))}
             </div>
           </div>
-        </div>
-
-        {/* Sidebar skeleton */}
-        <div className="space-y-6">
-          <div className="glass-card rounded-2xl p-5 border border-zinc-800/80 bg-zinc-900/25 space-y-4">
-            <div className="h-4 w-32 bg-zinc-800 rounded-md" />
-            
-            {/* Simple listed rows */}
-            <div className="space-y-3 pt-1">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="flex items-center gap-3.5 p-2 bg-zinc-950/30 border border-zinc-850/60 rounded-xl">
-                  <div className="w-9 h-9 rounded-lg bg-zinc-800 shrink-0" />
-                  <div className="space-y-1.5 flex-1 min-w-0">
-                    <div className="h-3 w-28 bg-zinc-800 rounded-sm" />
-                    <div className="h-2 w-16 bg-zinc-850 rounded-sm" />
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center justify-between">
+              <Skeleton className="h-4 w-28 rounded-md" />
+              <Skeleton className="h-3 w-16 rounded-md" />
+            </div>
+            <div className="space-y-3">
+              {[0, 1, 2].map((item) => (
+                <div key={item} className="flex items-center gap-3 rounded-xl p-2">
+                  <Skeleton className="h-9 w-9 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-3 w-36 rounded-md" />
+                    <Skeleton className="h-3 w-24 rounded-md" />
                   </div>
                 </div>
               ))}
             </div>
           </div>
         </div>
-
+        <div className="space-y-5">
+          {[0, 1].map((item) => (
+            <div key={item} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <Skeleton className="mb-5 h-4 w-28 rounded-md" />
+              <div className="space-y-4">
+                {[0, 1, 2, 3].map((row) => (
+                  <div key={row} className="flex items-center gap-3">
+                    <Skeleton className="h-8 w-8 rounded-full" />
+                    <Skeleton className="h-3 flex-1 rounded-md" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
-
     </div>
   )
 }

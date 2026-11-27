@@ -99,7 +99,7 @@ export default function FollowUpsList({
   }
 
   const getDueColor = (dueAtStr: string, status: string) => {
-    if (status === 'completed') return 'text-zinc-500 bg-zinc-900 border-zinc-800'
+    if (status === 'completed') return 'text-slate-600 bg-slate-100 border-slate-200'
     const due = new Date(dueAtStr)
     const now = new Date()
     if (due < now) return 'text-rose-400 bg-rose-500/10 border-rose-500/20'
@@ -135,10 +135,10 @@ export default function FollowUpsList({
   }
 
   const TABS = [
-    { key: 'overdue', label: 'Overdue', count: stats.overdue, badgeColor: 'bg-rose-500/30 text-rose-300' },
-    { key: 'today', label: 'Today', count: stats.today, badgeColor: 'bg-amber-500/30 text-amber-300' },
-    { key: 'upcoming', label: 'Upcoming', count: stats.upcoming, badgeColor: 'bg-emerald-500/30 text-emerald-300' },
-    { key: 'completed', label: 'Completed', count: stats.completed, badgeColor: 'bg-zinc-850 text-zinc-400' },
+    { key: 'overdue', label: 'Overdue', count: stats.overdue, badgeColor: 'bg-rose-100 text-rose-700' },
+    { key: 'today', label: 'Today', count: stats.today, badgeColor: 'bg-amber-100 text-amber-700' },
+    { key: 'upcoming', label: 'Upcoming', count: stats.upcoming, badgeColor: 'bg-emerald-100 text-emerald-700' },
+    { key: 'completed', label: 'Completed', count: stats.completed, badgeColor: 'bg-slate-100 text-slate-700' },
   ]
 
   return (
@@ -153,8 +153,8 @@ export default function FollowUpsList({
               onClick={() => handleTabChange(tab.key)}
               className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all border ${
                 isActive
-                  ? 'bg-rose-500/25 text-rose-300 border-rose-500/30 shadow-glow-rose'
-                  : 'text-zinc-400 bg-zinc-900/60 border-zinc-850 hover:text-zinc-200'
+                  ? 'bg-blue-50 text-blue-600 border-blue-200'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
             >
               {tab.label}
@@ -237,7 +237,7 @@ export default function FollowUpsList({
 
                 {/* Notes Body */}
                 {item.notes && !isSnoozing && !isCompleting && (
-                  <div className="bg-zinc-950/40 rounded-xl p-3 border border-zinc-900/50 text-zinc-300 text-xs whitespace-pre-wrap leading-relaxed">
+                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 text-slate-700 text-xs whitespace-pre-wrap leading-relaxed">
                     {item.notes}
                   </div>
                 )}
@@ -292,7 +292,7 @@ export default function FollowUpsList({
                     <div className="flex justify-end gap-2 mt-1">
                       <button
                         onClick={() => setCompleteActiveId(null)}
-                        className="px-3 py-1.5 rounded-lg text-xs bg-zinc-900 border border-zinc-850 hover:bg-zinc-800 text-zinc-400 font-semibold"
+                        className="px-3 py-1.5 rounded-lg text-xs bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold"
                       >
                         Cancel
                       </button>
@@ -328,7 +328,7 @@ export default function FollowUpsList({
                           setCompleteActiveId(item.id)
                           setSnoozeActiveId(null)
                         }}
-                        className="text-xs text-white bg-zinc-800 hover:bg-zinc-700 font-semibold px-3 py-1.5 rounded-xl border border-zinc-750 flex items-center gap-1 active:scale-95 transition-all"
+                        className="text-xs text-white bg-slate-900 hover:bg-slate-800 font-semibold px-3 py-1.5 rounded-xl border border-slate-900 flex items-center gap-1 active:scale-95 transition-all"
                       >
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
                         Complete
@@ -342,7 +342,7 @@ export default function FollowUpsList({
                           const localISOTime = new Date(defaultSnooze.getTime() - tzOffset).toISOString().slice(0, 16)
                           setSnoozeDate(localISOTime)
                         }}
-                        className="text-xs text-zinc-400 bg-zinc-900 border border-zinc-850 hover:text-white hover:bg-zinc-800 font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1 active:scale-95 transition-all"
+                        className="text-xs text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1 active:scale-95 transition-all"
                       >
                         <Clock className="w-3.5 h-3.5" />
                         Snooze
