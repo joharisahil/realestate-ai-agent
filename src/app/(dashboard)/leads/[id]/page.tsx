@@ -43,6 +43,7 @@ type ActivityRow = {
   created_at: string
   call_duration: number | null
   call_status: string | null
+  metadata: Record<string, unknown> | null
   profiles: { full_name: string; avatar_url?: string | null } | null
 }
 
@@ -70,7 +71,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   const [activitiesData, followups] = await Promise.all([
     supabase
       .from('lead_activities')
-      .select(`id, type, title, body, created_at, call_duration, call_status, profiles:performed_by ( full_name, avatar_url )`)
+      .select(`id, type, title, body, created_at, call_duration, call_status, metadata, profiles:performed_by ( full_name, avatar_url )`)
       .eq('lead_id', id)
       .order('created_at', { ascending: false })
       .limit(30),
@@ -217,6 +218,15 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
                 <div className="flex-1 min-w-0">
                   <p className="text-slate-900 text-sm font-medium">{activity.title}</p>
                   {activity.body && <p className="text-slate-500 text-xs mt-0.5">{activity.body}</p>}
+                  {activity.type === 'call' && typeof activity.metadata?.recording_url === 'string' && (
+                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <p className="mb-2 text-xs font-medium text-slate-600">Call Recording</p>
+                      <audio controls preload="none" className="h-10 w-full">
+                        <source src={activity.metadata.recording_url} type="audio/mpeg" />
+                        Your browser does not support the audio element.
+                      </audio>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 mt-1">
                     {activity.profiles?.full_name && (
                       <span className="text-slate-500 text-[10px]">{activity.profiles.full_name}</span>

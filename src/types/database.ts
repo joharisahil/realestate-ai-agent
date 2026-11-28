@@ -227,8 +227,7 @@ export interface Database {
           status: string
           duration: number | null
           recording_url: string | null
-          twilio_sid: string | null
-          twilio_conference_sid: string | null
+          ainvox_uuid: string | null
           notes: string | null
         }
         Insert: {
@@ -242,8 +241,7 @@ export interface Database {
           status?: string
           duration?: number | null
           recording_url?: string | null
-          twilio_sid?: string | null
-          twilio_conference_sid?: string | null
+          ainvox_uuid?: string | null
           notes?: string | null
         }
         Update: {
@@ -257,8 +255,7 @@ export interface Database {
           status?: string
           duration?: number | null
           recording_url?: string | null
-          twilio_sid?: string | null
-          twilio_conference_sid?: string | null
+          ainvox_uuid?: string | null
           notes?: string | null
         }
       }

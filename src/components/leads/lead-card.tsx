@@ -1,7 +1,10 @@
+'use client'
+
 import Link from 'next/link'
-import { Phone, Clock, User } from 'lucide-react'
+import { Phone, Clock, PhoneCall } from 'lucide-react'
 import { StatusBadge, PriorityBadge, SourceBadge } from './lead-badges'
 import { formatRelative, formatCurrency, getInitials } from '@/lib/utils'
+import { callWithAinvox } from '@/lib/ainvox-dialer'
 
 interface LeadCardProps {
   lead: {
@@ -23,6 +26,16 @@ interface LeadCardProps {
 }
 
 export default function LeadCard({ lead }: LeadCardProps) {
+  const handleCall = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    try {
+      await callWithAinvox(lead.phone)
+    } catch (error) {
+      console.error('Ainvox browser call failed:', error)
+    }
+  }
+
   return (
     <Link href={`/leads/${lead.id}`} className="block group">
       <div className="glass-card rounded-2xl p-4 transition-all duration-200 hover:border-zinc-600/60 hover:shadow-elevated active:scale-[0.99]">
@@ -67,6 +80,15 @@ export default function LeadCard({ lead }: LeadCardProps) {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCall}
+              aria-label={`Call ${lead.full_name}`}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100"
+            >
+              <PhoneCall className="h-3.5 w-3.5" />
+              Call
+            </button>
             {/* Assigned agent avatar */}
             {lead.profiles?.full_name && (
               <div

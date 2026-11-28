@@ -11,7 +11,7 @@ export const MAX_PAGE_SIZE = 100
 export const MAX_ASSIGNMENT_RETRIES = 3
 export const ASSIGNMENT_RETRY_DELAY_MS = 2000
 
-// Twilio call settings
+// Call bridge settings
 export const CALL_TIMEOUT_SECONDS = 30
 export const MAX_CALL_RETRIES = 3
 export const AGENT_CONFIRM_TIMEOUT_SECONDS = 20

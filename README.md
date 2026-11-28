@@ -20,7 +20,7 @@ EstateFlow CRM is built with state-of-the-art technologies optimized for speed, 
   - **Supabase Realtime**: Live Postgres changes feed for instant notifications.
   - **Supabase Storage**: RLS-secured buckets for webcam attendance selfies and property brochures.
 - **Integrations**:
-  - **Twilio Voice API**: Manages conferences, bridges, call logging, and voice menus.
+  - **Ainvox**: Initiates broker-to-customer call bridges, flow instructions, and status callbacks.
   - **Meta Graph API**: Integrations for WhatsApp DMs and Instagram Lead Ads.
   - **Resend**: Transactional emails for property sharing.
   - **OpenAI / Gemini SDK**: Multi-agent lead extraction and smart property recommendations.
@@ -29,12 +29,11 @@ EstateFlow CRM is built with state-of-the-art technologies optimized for speed, 
 
 ## 🛠️ Feature Walkthrough
 
-### 1. Instant Twilio Call Bridging
+### 1. Instant Ainvox Call Bridging
 - Catch-all universal webhook receives incoming leads from Zapier, Make, custom forms, or Meta DMs.
 - Fast assignment algorithm (Round Robin or Least Busy) picks an active agent.
-- Orchestrator triggers an outbound Twilio call to the agent.
-- Agent hears an interactive IVR: *"You have a hot lead Vikram Malhotra interested in Elysium Sky Villas. Press 1 to connect."*
-- When the agent presses 1, Twilio instantly dials the lead and bridges them into a private conference call, recording the conversation.
+- Orchestrator triggers an outbound Ainvox call to the assigned agent.
+- Ainvox flow instructions connect the agent with the lead and record the conversation.
 
 ### 2. Live GPS & Selfie Attendance Tracking
 - Built-in biometric check-in panel for field executives at `/attendance`.
@@ -73,8 +72,8 @@ REALESTATE/
 │   │   └── api/                    # Integrations and Webhook endpoints
 │   ├── components/                 # Global UI skeletons, dialogs, layout menus
 │   ├── modules/                    # Feature-specific server actions, queries, schemas
-│   ├── services/                   # Business logic (Twilio, Resend, WhatsApp, AI)
-│   ├── lib/                        # Client/Server Supabase & Twilio initializations
+│   ├── services/                   # Business logic (Ainvox, messaging, Resend, AI)
+│   ├── lib/                        # Client/Server Supabase and app utilities
 │   └── types/                      # Database and application types
 ```
 
@@ -95,7 +94,9 @@ cp .env.example .env.local
 Open `.env.local` and populate the keys:
 - `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Found in Supabase project API settings.
 - `SUPABASE_SERVICE_ROLE_KEY`: Service role key bypasses RLS for scripts and server-side actions.
-- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`: Found in Twilio Console.
+- `AINVOX_PUBLIC_KEY`, `AINVOX_SECRET_KEY`, `AINVOX_CALLER_ID`: Ainvox credentials and caller ID.
+- `NEXT_PUBLIC_APP_URL`: Public URL used by Ainvox flow and status webhooks.
+- Twilio credentials remain optional for the separate SMS/WhatsApp messaging integration.
 
 ### 3. Deploy database schema
 Apply migrations sequentially through the Supabase Dashboard SQL Editor, or run:

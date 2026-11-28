@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Clock, Phone } from 'lucide-react'
 import { StatusBadge, SourceBadge } from '@/components/leads/lead-badges'
 import { formatRelative, getInitials } from '@/lib/utils'
+import { callWithAinvox } from '@/lib/ainvox-dialer'
 import type { RecentLead } from '@/modules/dashboard/queries'
 
 export default function RecentLeadsFeed({ leads }: { leads: RecentLead[] }) {
@@ -71,7 +72,9 @@ export default function RecentLeadsFeed({ leads }: { leads: RecentLead[] }) {
               onClick={(e) => {
                 e.preventDefault() 
                 e.stopPropagation()
-                window.location.href = `tel:${lead.phone}`
+                callWithAinvox(lead.phone).catch((error) => {
+                  console.error('Ainvox browser call failed:', error)
+                })
               }}
               className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-700 hover:bg-emerald-100 transition-colors shrink-0"
               title={`Call ${lead.full_name}`}

@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import Script from 'next/script'
 import { Inter } from 'next/font/google'
 import './globals.css'
 
@@ -50,6 +51,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
       </head>
       <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+        <Script src="https://app.ainvox.com/web-client/ainvox-dialer.js" strategy="afterInteractive" />
         {children}
       </body>
     </html>

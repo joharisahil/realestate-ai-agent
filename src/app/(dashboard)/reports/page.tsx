@@ -133,7 +133,7 @@ export default async function ReportsPage() {
           <div className="glass-card rounded-2xl p-5 border border-slate-200 bg-white shadow-sm space-y-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">Communications Engagement</h2>
-              <p className="text-slate-500 text-xs mt-0.5">Twilio bridged calls and direction statistics</p>
+              <p className="text-slate-500 text-xs mt-0.5">Ainvox bridged calls and direction statistics</p>
             </div>
 
             <div className="grid grid-cols-3 gap-3 text-center">

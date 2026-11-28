@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { randomUUID } from 'crypto'
 import { createClient } from '@supabase/supabase-js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -446,7 +447,7 @@ async function seed() {
         direction: 'outbound',
         status: 'completed',
         duration: 184,
-        twilio_sid: 'CA' + Math.random().toString(36).substring(2, 17) + Math.random().toString(36).substring(2, 17)
+        ainvox_uuid: randomUUID()
       },
       {
         organization_id: orgId,
@@ -455,7 +456,7 @@ async function seed() {
         direction: 'outbound',
         status: 'no-answer',
         duration: 0,
-        twilio_sid: 'CA' + Math.random().toString(36).substring(2, 17) + Math.random().toString(36).substring(2, 17)
+        ainvox_uuid: randomUUID()
       }
     ]
 
@@ -467,7 +468,7 @@ async function seed() {
       if (error) {
         console.error('❌ Failed to seed call record:', error)
       } else {
-        console.log(`   Seeded Twilio call record: ${call.twilio_sid}`)
+        console.log(`   Seeded Ainvox call record: ${call.ainvox_uuid}`)
       }
     }
   }

@@ -26,8 +26,12 @@ function getEnvConfig() {
 }
 
 async function runTests() {
-  console.log('🚀 Initializing Twilio Call Bridge Auto-Tester...')
+  console.log('🚀 Initializing Ainvox Call Bridge Auto-Tester...')
   const env = getEnvConfig()
+  if (env.AINVOX_TEST_CALLS !== 'true') {
+    console.error('Set AINVOX_TEST_CALLS=true in .env.local to run this test. It creates a lead and may place a live call.')
+    return
+  }
   
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL
   const supabaseServiceKey = env.SUPABASE_SERVICE_ROLE_KEY
@@ -135,7 +139,6 @@ async function runTests() {
   console.log('\n🔔 Triggering call bridge service locally...')
   try {
     // Set environment flags explicitly for this runner context
-    process.env.TWILIO_DRY_RUN = 'true'
     
     // Dynamically import our compiled service (leveraging esm or TS)
     // To make it run easily in standard node, we will hit the local call endpoint or load call service
@@ -146,7 +149,7 @@ async function runTests() {
     // we can just submit a new lead via our Universal Webhook endpoint!
     // That will automatically trigger auto-assignment, lead creation, and then call triggerAgentCall!
     // This is the absolute ultimate end-to-end integration test!
-    // It verifies: Universal Webhook -> Zod -> Auto Assignment Engine -> Twilio Call Bridge Outbound Dial -> Timeline Logging!
+    // It verifies: Universal Webhook -> Auto Assignment -> Ainvox outbound dial -> Timeline Logging.
     // Let's do that! It is 100 times more comprehensive!
     
     const webhookSecret = env.WEBHOOK_SECRET || 'dev-webhook-secret-change-in-production'
@@ -178,13 +181,9 @@ async function runTests() {
       console.log(`✅ Webhook Accepted [${status}]: Ingest success!`)
       console.log(`🔑 New Lead ID Created: ${data.lead_id}`)
       console.log(`👤 Assigned Agent ID: ${data.assigned_to}`)
-      console.log(`\n⏳ Checking server logs to watch the Twilio call bridging simulation...`)
-      console.log(`👉 In a dry-run environment, the following happens automatically in 10 seconds:`)
-      console.log(`   1. Outbound call triggered to assigned agent (+919999912345).`)
-      console.log(`   2. Call accepted and answered by agent.`)
-      console.log(`   3. Agent confirms by pressing 1. Call bridged with Ananya Roy (+918888877777).`)
-      console.log(`   4. Conversation complete (Duration 35s). Recording logged in DB calls timeline.`)
-      console.log(`\n🎉 Check your Lead Timeline for Ananya Roy at http://localhost:3001/leads/${data.lead_id} in 10 seconds to see the completed call logs!`)
+      console.log(`\nAinvox will place a live call to the assigned agent and lead.`)
+      console.log(`Wait for Ainvox status callbacks; call status and recording will appear in the lead timeline.`)
+      console.log(`Lead timeline: http://localhost:3001/leads/${data.lead_id}`)
     } else {
       console.log(`❌ Webhook Ingestion Failed [${status}]:`, data.error)
     }
