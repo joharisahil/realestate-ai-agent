@@ -46,14 +46,18 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
     handleSubmit,
     formState: { errors, isSubmitting },
     reset,
+    watch,
+    setValue,
   } = useForm<CreateLeadInput>({
     resolver: zodResolver(createLeadSchema),
     defaultValues: {
       source: 'manual',
       status: 'new',
       priority: 'medium',
+      is_referral: false,
     },
   })
+  const isReferral = watch('is_referral')
 
   const onSubmit = async (data: CreateLeadInput) => {
     setServerError(null)
@@ -174,6 +178,41 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
         </div>
       </div>
 
+      <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:col-span-2">
+        <div className="flex items-start gap-3">
+          <input
+            id="is_referral"
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            {...register('is_referral', {
+              onChange: event => setValue('source', event.target.checked ? 'referral' : 'manual'),
+            })}
+          />
+          <div className="min-w-0 flex-1">
+            <label htmlFor="is_referral" className="text-sm font-semibold text-slate-900">Is this a referral?</label>
+            <p className="mt-0.5 text-xs text-slate-500">Add who referred this lead and their relationship.</p>
+            {isReferral && (
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label htmlFor="referred_by_name" className="space-y-1.5 text-sm font-medium text-slate-700">
+                  Referred By
+                  <input id="referred_by_name" type="text" placeholder="Referrer name" className="input-field" {...register('referred_by_name')} />
+                </label>
+                <label htmlFor="referred_by_relation" className="space-y-1.5 text-sm font-medium text-slate-700">
+                  Relationship
+                  <select id="referred_by_relation" className="input-field" {...register('referred_by_relation')}>
+                    <option value="">Select relationship</option>
+                    <option value="friend">Friend</option>
+                    <option value="family">Family</option>
+                    <option value="colleague">Colleague</option>
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
       {/* Section: Lead Details */}
       <div className="space-y-1 pt-2 mb-2">
         <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Lead Details</p>
@@ -185,14 +224,18 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
           <label className="text-sm font-medium text-slate-700" htmlFor="source">
             Lead Source
           </label>
-          <div className="relative">
-            <select id="source" className="input-field appearance-none pr-8" {...register('source')}>
-              {SOURCES.map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
-          </div>
+          {isReferral ? (
+            <div className="input-field flex items-center text-sm font-medium text-violet-700">Referral</div>
+          ) : (
+            <div className="relative">
+              <select id="source" className="input-field appearance-none pr-8" {...register('source')}>
+                {SOURCES.filter(source => source.value !== 'referral').map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+            </div>
+          )}
         </div>
 
         {/* Priority */}

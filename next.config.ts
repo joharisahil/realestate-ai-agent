@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ['credible-android-arbitrate.ngrok-free.dev'],
   images: {
     remotePatterns: [
       {

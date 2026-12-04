@@ -14,6 +14,24 @@ import {
   type AddLeadNoteInput,
 } from './schemas'
 import type { ActionResult } from '@/types'
+import { findMatchingProperties } from '@/services/ai/matching.service'
+import { sendPropertyWhatsAppMessage, sendWhatsAppTextMessage } from '@/services/whatsapp/whatsapp.service'
+import { z } from 'zod'
+
+const aiRequirementsOverrideSchema = z.object({
+  property_type: z.string().trim().max(100).nullable().optional(),
+  configuration: z.string().trim().max(100).nullable().optional(),
+  budget_min: z.number().finite().min(0).nullable().optional(),
+  budget_max: z.number().finite().min(0).nullable().optional(),
+  location: z.string().trim().max(200).nullable().optional(),
+  timeline: z.string().trim().max(200).nullable().optional(),
+  financing_needed: z.boolean().nullable().optional(),
+}).strict()
+
+const approvalLeadStatusSchema = z.enum([
+  'new', 'contacted', 'interested', 'site_visit_scheduled', 'site_visit_done',
+  'negotiation', 'converted', 'lost', 'junk',
+])
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET CURRENT USER'S ORG + PROFILE
@@ -42,9 +60,575 @@ export async function autoAssignAgent(organizationId: string): Promise<string | 
   return LeadAssignmentService.selectAgent(organizationId)
 }
 
+export async function updateLeadStatus(leadId: string, newStatus: string): Promise<ActionResult> {
+  const parsed = updateLeadStatusSchema.safeParse({ id: leadId, status: newStatus })
+  if (!parsed.success) return { success: false, error: 'Invalid lead or status.' }
+
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+
+    const { data: lead, error: lookupError } = await ctx.supabase
+      .from('leads')
+      .select('status')
+      .eq('id', parsed.data.id)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { status: string } | null; error: unknown }
+
+    if (lookupError) throw lookupError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+
+    const { error: updateError } = await ctx.supabase
+      .from('leads')
+      .update({ status: parsed.data.status } as never)
+      .eq('id', parsed.data.id)
+      .eq('organization_id', ctx.profile.organization_id)
+    if (updateError) throw updateError
+
+    const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+      lead_id: parsed.data.id,
+      organization_id: ctx.profile.organization_id,
+      performed_by: ctx.profile.id,
+      type: 'status_change',
+      title: `Status changed to ${parsed.data.status}`,
+      body: `Previous status: ${lead.status}`,
+      metadata: { previous_status: lead.status, status: parsed.data.status },
+    } as never)
+
+    if (activityError) console.error('Lead moved, but status activity could not be recorded:', activityError)
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${parsed.data.id}`)
+
+    return {
+      success: true,
+      data: undefined,
+      message: activityError ? 'Lead moved, but the activity log could not be saved.' : 'Lead status updated.',
+    }
+  } catch (error) {
+    console.error('Failed to update lead status from Kanban:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not update lead status.' }
+  }
+}
+
+export async function approveAiAnalysis(
+  callId: string,
+  requirementsOverride: unknown,
+  newStatus: string
+): Promise<ActionResult> {
+  const parsedCallId = z.string().uuid().safeParse(callId)
+  const parsedRequirements = aiRequirementsOverrideSchema.safeParse(requirementsOverride)
+  const parsedStatus = approvalLeadStatusSchema.safeParse(newStatus)
+  if (!parsedCallId.success || !parsedRequirements.success || !parsedStatus.success) {
+    return { success: false, error: 'Please check the review fields and selected lead status.' }
+  }
+
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+
+    const { data: call, error: callLookupError } = await ctx.supabase
+      .from('calls')
+      .select('id, lead_id, ai_insights, ai_approved')
+      .eq('id', parsedCallId.data)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string; lead_id: string; ai_insights: unknown; ai_approved: boolean } | null; error: unknown }
+
+    if (callLookupError) throw callLookupError
+    if (!call) return { success: false, error: 'Call not found in your organization.' }
+    if (!call.ai_insights || typeof call.ai_insights !== 'object') {
+      return { success: false, error: 'AI analysis is not ready for review.' }
+    }
+
+    const { data: lead, error: leadLookupError } = await ctx.supabase
+      .from('leads')
+      .select('id')
+      .eq('id', call.lead_id)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string } | null; error: unknown }
+
+    if (leadLookupError) throw leadLookupError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+
+    const { data: agent, error: agentError } = await ctx.supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('id', ctx.profile.id)
+      .maybeSingle() as { data: { full_name: string } | null; error: unknown }
+    if (agentError) throw agentError
+
+    const insights = call.ai_insights as { requirements?: Record<string, unknown> }
+    const mergedRequirements = { ...(insights.requirements ?? {}), ...parsedRequirements.data }
+
+    const { error: leadUpdateError } = await ctx.supabase
+      .from('leads')
+      .update({ status: parsedStatus.data } as never)
+      .eq('id', lead.id)
+      .eq('organization_id', ctx.profile.organization_id)
+    if (leadUpdateError) throw leadUpdateError
+
+    const { error: callUpdateError } = await ctx.supabase
+      .from('calls')
+      .update({ ai_approved: true, requirements_override: mergedRequirements } as never)
+      .eq('id', call.id)
+      .eq('organization_id', ctx.profile.organization_id)
+    if (callUpdateError) throw callUpdateError
+
+    const agentName = agent?.full_name || 'Agent'
+    const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+      lead_id: lead.id,
+      organization_id: ctx.profile.organization_id,
+      performed_by: ctx.profile.id,
+      type: 'note',
+      title: `AI Analysis Approved by ${agentName}`,
+      body: `AI requirements reviewed and lead status set to ${parsedStatus.data}.`,
+      metadata: { call_id: call.id, requirements: mergedRequirements, status: parsedStatus.data },
+    } as never)
+
+    if (activityError) console.error('AI approval saved, but the lead activity could not be recorded:', activityError)
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${lead.id}`)
+    return {
+      success: true,
+      data: undefined,
+      message: activityError ? 'Analysis approved; the activity note could not be saved.' : 'AI analysis approved and requirements saved.',
+    }
+  } catch (error) {
+    console.error('Failed to approve AI analysis:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not approve AI analysis.' }
+  }
+}
+
+export async function getPropertyMatchesForLead(leadId: string) {
+  const ctx = await getContext()
+  if (!ctx) return []
+
+  const { data: lead, error: leadError } = await ctx.supabase
+    .from('leads')
+    .select('id')
+    .eq('id', leadId)
+    .eq('organization_id', ctx.profile.organization_id)
+    .maybeSingle() as { data: { id: string } | null; error: unknown }
+
+  if (leadError) throw leadError
+  if (!lead) return []
+
+  const { data: calls, error: callError } = await ctx.supabase
+    .from('calls')
+    .select('ai_insights')
+    .eq('lead_id', lead.id)
+    .eq('organization_id', ctx.profile.organization_id)
+    .not('ai_insights', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1) as { data: Array<{ ai_insights: unknown }> | null; error: unknown }
+
+  if (callError) throw callError
+
+  const insights = calls?.[0]?.ai_insights
+  const requirements = insights && typeof insights === 'object' && 'requirements' in insights
+    ? (insights as { requirements?: Parameters<typeof findMatchingProperties>[0] }).requirements
+    : null
+
+  return findMatchingProperties(requirements, ctx.profile.organization_id)
+}
+
+const followupTypeSchema = z.enum(['call', 'whatsapp', 'email', 'site_visit', 'reminder'])
+
+export async function createFollowup(
+  leadId: string,
+  type: string,
+  dueDate: string,
+  notes: string,
+  newStatus: string,
+  propertyId?: string
+): Promise<ActionResult<{ id: string }>> {
+  const parsed = z.object({
+    leadId: z.string().uuid(),
+    type: followupTypeSchema,
+    dueDate: z.string().datetime(),
+    notes: z.string().max(1000),
+    newStatus: approvalLeadStatusSchema,
+    propertyId: z.string().uuid().nullable().optional(),
+  }).safeParse({ leadId, type, dueDate, notes, newStatus, propertyId })
+  if (!parsed.success) return { success: false, error: 'Please check the follow-up details.' }
+  if (parsed.data.type === 'site_visit' && !parsed.data.propertyId) {
+    return { success: false, error: 'Select a property for the site visit.' }
+  }
+
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+    const { data: lead, error: leadError } = await ctx.supabase.from('leads')
+      .select('id, status').eq('id', parsed.data.leadId)
+      .eq('organization_id', ctx.profile.organization_id).maybeSingle() as {
+        data: { id: string; status: string } | null; error: unknown
+      }
+    if (leadError) throw leadError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+
+      if (parsed.data.type === 'site_visit' && parsed.data.propertyId) {
+        const { data: property, error: propertyError } = await ctx.supabase.from('properties')
+          .select('id').eq('id', parsed.data.propertyId)
+          .eq('organization_id', ctx.profile.organization_id).maybeSingle() as {
+            data: { id: string } | null; error: unknown
+          }
+        if (propertyError) throw propertyError
+        if (!property) return { success: false, error: 'Selected property was not found in your organization.' }
+      }
+
+    const dbType = parsed.data.type === 'reminder' ? 'other' : parsed.data.type
+    const { data: followup, error: insertError } = await ctx.supabase.from('followups')
+      .insert({
+        organization_id: ctx.profile.organization_id,
+        lead_id: lead.id,
+        assigned_to: ctx.profile.id,
+        due_at: parsed.data.dueDate,
+        type: dbType,
+          property_id: dbType === 'site_visit' ? parsed.data.propertyId ?? null : null,
+        notes: parsed.data.notes.trim() || null,
+        status: 'pending',
+      } as never).select('id').single() as { data: { id: string } | null; error: unknown }
+    if (insertError || !followup) throw insertError ?? new Error('Follow-up was not created.')
+
+    const { data: nextFollowup, error: nextError } = await ctx.supabase.from('followups')
+      .select('due_at').eq('lead_id', lead.id).eq('organization_id', ctx.profile.organization_id)
+      .eq('status', 'pending').order('due_at', { ascending: true }).limit(1).maybeSingle() as {
+        data: { due_at: string } | null; error: unknown
+      }
+    if (nextError) throw nextError
+
+    const { error: updateError } = await ctx.supabase.from('leads')
+      .update({ status: parsed.data.newStatus, next_follow_up: nextFollowup?.due_at ?? null } as never)
+      .eq('id', lead.id).eq('organization_id', ctx.profile.organization_id)
+    if (updateError) throw updateError
+
+    const displayType = parsed.data.type === 'site_visit' ? 'Site Visit' : parsed.data.type[0].toUpperCase() + parsed.data.type.slice(1)
+    const when = new Date(parsed.data.dueDate).toLocaleString()
+    const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+      lead_id: lead.id,
+      organization_id: ctx.profile.organization_id,
+      performed_by: ctx.profile.id,
+      type: 'follow_up_set',
+      title: `Follow-up scheduled via ${displayType} for ${when}`,
+      body: parsed.data.notes.trim() || null,
+      metadata: { followup_id: followup.id, type: dbType, due_at: parsed.data.dueDate, status: parsed.data.newStatus },
+    } as never)
+    if (activityError) console.error('Follow-up saved but timeline activity failed:', activityError)
+
+    revalidatePath('/followups')
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${lead.id}`)
+    return { success: true, data: { id: followup.id }, message: 'Follow-up scheduled and lead status updated.' }
+  } catch (error) {
+    console.error('Failed to create follow-up:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not schedule follow-up.' }
+  }
+}
+
+export async function sendPropertiesToLead(
+  leadId: string,
+  propertyIds: string[]
+): Promise<ActionResult<{ messageId: string | null; sharedCount: number }>> {
+  const parsed = z.object({ leadId: z.string().uuid(), propertyIds: z.array(z.string().uuid()).min(1).max(10) })
+    .safeParse({ leadId, propertyIds: [...new Set(propertyIds)] })
+  if (!parsed.success) return { success: false, error: 'Select between 1 and 10 valid properties.' }
+
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+    const { data: lead, error: leadError } = await ctx.supabase.from('leads')
+      .select('id, full_name, phone').eq('id', parsed.data.leadId)
+      .eq('organization_id', ctx.profile.organization_id).maybeSingle() as {
+        data: { id: string; full_name: string; phone: string | null } | null; error: unknown
+      }
+    if (leadError) throw leadError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+    if (!lead.phone) return { success: false, error: 'This lead does not have a phone number.' }
+
+    const { data: properties, error: propertiesError } = await ctx.supabase.from('properties')
+      .select('id, title, price, location').eq('organization_id', ctx.profile.organization_id)
+      .in('id', parsed.data.propertyIds) as { data: Array<{ id: string; title: string; price: number; location: string }> | null; error: unknown }
+    if (propertiesError) throw propertiesError
+    if (!properties || properties.length !== parsed.data.propertyIds.length) {
+      return { success: false, error: 'One or more properties are unavailable in your organization.' }
+    }
+
+    const { data: docs, error: docsError } = await ctx.supabase.from('property_documents')
+      .select('property_id, title, url').in('property_id', parsed.data.propertyIds)
+      .order('created_at', { ascending: true }) as { data: Array<{ property_id: string; title: string; url: string }> | null; error: unknown }
+    if (docsError) throw docsError
+
+    const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    const { data: recentActivities, error: activityLookupError } = await ctx.supabase.from('lead_activities')
+      .select('metadata').eq('lead_id', lead.id).eq('type', 'whatsapp').gte('created_at', windowStart)
+      .limit(100) as { data: Array<{ metadata: Record<string, unknown> | null }> | null; error: unknown }
+    if (activityLookupError) throw activityLookupError
+    const serviceWindowOpen = (recentActivities ?? []).some(({ metadata }) =>
+      metadata?.direction === 'inbound' || metadata?.is_inbound === true)
+
+    const { data: agent, error: agentError } = await ctx.supabase.from('profiles')
+      .select('full_name').eq('id', ctx.profile.id).maybeSingle() as { data: { full_name: string } | null; error: unknown }
+    if (agentError) throw agentError
+    const formatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
+    const listing = properties.map((property, index) => {
+      const brochure = docs?.find(doc => doc.property_id === property.id)
+      return `${index + 1}. ${property.title}\nPrice: ${formatter.format(property.price)}\nLocation: ${property.location}${brochure?.url ? `\nBrochure: ${brochure.url}` : ''}`
+    }).join('\n\n')
+    const message = `Hi ${lead.full_name}, here are the properties we selected for you:\n\n${listing}\n\nShared by ${agent?.full_name || 'your EstateFlow agent'}, EstateFlow`
+    const result = await sendWhatsAppTextMessage(lead.phone, message, serviceWindowOpen)
+    if (!result.success) return { success: false, error: result.error }
+
+    const sentAt = new Date().toISOString()
+    const admin = createAdminClient()
+    const shareRows = properties.map(property => ({
+      organization_id: ctx.profile.organization_id, lead_id: lead.id, property_id: property.id,
+      sent_by: ctx.profile.id, message_id: result.messageId, status: 'sent', created_at: sentAt,
+    }))
+    const { data: savedShares, error: shareError } = await admin.from('property_shares')
+      .insert(shareRows as never).select('id, property_id') as {
+        data: Array<{ id: string; property_id: string }> | null; error: unknown
+      }
+    if (shareError || !savedShares) {
+      console.error('WhatsApp sent, but share tracking could not be saved:', shareError)
+      return { success: false, error: 'WhatsApp sent, but delivery tracking could not be saved.' }
+    }
+
+    const activities = properties.map(property => {
+      const share = savedShares.find(item => item.property_id === property.id)
+      return {
+        lead_id: lead.id, organization_id: ctx.profile.organization_id, performed_by: ctx.profile.id,
+        type: 'whatsapp', title: `Shared ${property.title} via WhatsApp`,
+        body: `Sent to ${lead.full_name} at ${new Date(sentAt).toLocaleString()}.`, created_at: sentAt,
+        metadata: { property_id: property.id, property_share_id: share?.id, message_id: result.messageId, status: 'sent', sent_at: sentAt },
+      }
+    })
+    const { error: logError } = await admin.from('lead_activities').insert(activities as never)
+    if (logError) console.error('Property shares saved, but activity logging failed:', logError)
+
+    revalidatePath(`/leads/${lead.id}`)
+    revalidatePath('/leads')
+    return { success: true, data: { messageId: result.messageId, sharedCount: properties.length }, message: 'Properties shared on WhatsApp.' }
+  } catch (error) {
+    console.error('Failed to share properties on WhatsApp:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not share properties on WhatsApp.' }
+  }
+}
+
+export async function sendPropertyToLead(
+  leadId: string,
+  propertyId: string
+): Promise<ActionResult<{ messageId: string | null }>> {
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated' }
+
+    const { data: lead, error: leadError } = await ctx.supabase
+      .from('leads')
+      .select('id, full_name, phone')
+      .eq('id', leadId)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string; full_name: string; phone: string | null } | null; error: unknown }
+    if (leadError) throw leadError
+    if (!lead) return { success: false, error: 'Lead not found.' }
+    if (!lead.phone) return { success: false, error: 'This lead does not have a phone number.' }
+
+    const { data: property, error: propertyError } = await ctx.supabase
+      .from('properties')
+      .select('id, title, price, location, description')
+      .eq('id', propertyId)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string; title: string; price: number; location: string; description: string | null } | null; error: unknown }
+    if (propertyError) throw propertyError
+    if (!property) return { success: false, error: 'Property not found.' }
+
+    const { data: agent, error: agentError } = await ctx.supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('id', ctx.profile.id)
+      .maybeSingle() as { data: { full_name: string } | null; error: unknown }
+    if (agentError) throw agentError
+
+    const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+    const { data: recentWhatsAppActivities, error: activityError } = await ctx.supabase
+      .from('lead_activities')
+      .select('metadata')
+      .eq('lead_id', lead.id)
+      .eq('type', 'whatsapp')
+      .gte('created_at', windowStart)
+      .limit(100) as { data: Array<{ metadata: Record<string, unknown> | null }> | null; error: unknown }
+    if (activityError) throw activityError
+
+    // Only an explicitly recorded inbound/customer message opens the free-form window.
+    const customerServiceWindowOpen = (recentWhatsAppActivities ?? []).some(({ metadata }) =>
+      metadata?.direction === 'inbound' || metadata?.is_inbound === true
+    )
+
+    const { data: images, error: imageError } = await ctx.supabase
+      .from('property_images')
+      .select('url')
+      .eq('property_id', property.id)
+      .order('created_at', { ascending: true })
+      .limit(1) as { data: Array<{ url: string }> | null; error: unknown }
+    if (imageError) throw imageError
+
+    const result = await sendPropertyWhatsAppMessage(lead.phone, {
+      title: property.title,
+      price: property.price,
+      location: property.location,
+      description: property.description,
+      imageUrl: images?.[0]?.url ?? null,
+      leadName: lead.full_name,
+      agentName: agent?.full_name || 'EstateFlow Agent',
+      customerServiceWindowOpen,
+    })
+
+    if (!result.success) return { success: false, error: result.error }
+
+    const admin = createAdminClient()
+    const { data: share, error: shareError } = await admin
+      .from('property_shares')
+      .insert({
+        organization_id: ctx.profile.organization_id,
+        lead_id: lead.id,
+        property_id: property.id,
+        sent_by: ctx.profile.id,
+        message_id: result.messageId,
+        status: 'sent',
+      } as never)
+      .select('id')
+      .single() as { data: { id: string } | null; error: unknown }
+
+    if (shareError || !share) {
+      console.error('WhatsApp sent but property share tracking could not be saved:', shareError)
+      return { success: false, error: 'WhatsApp sent, but delivery tracking could not be saved.' }
+    }
+
+    const { error: activityInsertError } = await admin.from('lead_activities').insert({
+      lead_id: lead.id,
+      organization_id: ctx.profile.organization_id,
+      performed_by: ctx.profile.id,
+      type: 'whatsapp',
+      title: `Shared ${property.title} via WhatsApp`,
+      body: `Property shared with ${lead.full_name}.`,
+      metadata: { property_id: property.id, property_share_id: share.id, message_id: result.messageId, status: 'sent' },
+    } as never)
+
+    if (activityInsertError) {
+      console.error('WhatsApp share logged, but lead activity insert failed:', activityInsertError)
+    }
+
+    revalidatePath(`/leads/${lead.id}`)
+    return {
+      success: true,
+      data: { messageId: result.messageId },
+      message: activityInsertError ? 'Property shared; timeline activity could not be recorded.' : 'Property shared on WhatsApp.',
+    }
+  } catch (error) {
+    console.error('Failed to share property on WhatsApp:', error)
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Could not share the property on WhatsApp.',
+    }
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CREATE LEAD
 // ─────────────────────────────────────────────────────────────────────────────
+export async function createLeadFromReferral(
+  callId: string,
+  referralName: string,
+  phoneNumber: string
+): Promise<ActionResult<{ id: string }>> {
+  const parsedInput = z.object({
+    callId: z.string().uuid(),
+    referralName: z.string().trim().min(2).max(100),
+    phoneNumber: z.string().trim().regex(/^[+]?\d[\d\s\-()]{6,19}$/, 'Enter a valid referral phone number.'),
+  }).safeParse({ callId, referralName, phoneNumber })
+  if (!parsedInput.success) return { success: false, error: 'Enter the referral name and a valid phone number.' }
+
+  const ctx = await getContext()
+  if (!ctx) return { success: false, error: 'Not authenticated.' }
+
+  try {
+    const { data: call, error: callError } = await ctx.supabase.from('calls')
+      .select('id, lead_id, organization_id, agent_id, referral')
+      .eq('id', parsedInput.data.callId)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; referral: unknown } | null; error: unknown }
+    if (callError) throw callError
+    if (!call) return { success: false, error: 'Call not found in your organization.' }
+
+    const referralSchema = z.object({
+      name: z.string().nullable().optional(),
+      relation: z.string().nullable().optional(),
+      requirements: z.string().nullable().optional(),
+    })
+    const referralResult = referralSchema.safeParse(call.referral)
+    if (!referralResult.success || !call.referral) return { success: false, error: 'This call has no unconverted referral.' }
+
+    const { data: originalLead, error: originalLeadError } = await ctx.supabase.from('leads')
+      .select('id, full_name')
+      .eq('id', call.lead_id)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string; full_name: string } | null; error: unknown }
+    if (originalLeadError) throw originalLeadError
+    if (!originalLead) return { success: false, error: 'The referring lead could not be found.' }
+
+    // Claim the referral by clearing the JSON before insertion so concurrent clicks
+    // cannot create duplicate leads. Restore it if lead insertion fails.
+    const { data: claim, error: claimError } = await ctx.supabase.from('calls')
+      .update({ referral: null } as never)
+      .eq('id', call.id).eq('organization_id', ctx.profile.organization_id)
+      .not('referral', 'is', null).select('id').maybeSingle() as { data: { id: string } | null; error: unknown }
+    if (claimError) throw claimError
+    if (!claim) return { success: false, error: 'This referral has already been converted.' }
+
+    const referral = referralResult.data
+    const leadNotes = [
+      `Referred by ${originalLead.full_name}.`,
+      referral.requirements?.trim() ? `Referral requirements: ${referral.requirements.trim()}` : null,
+    ].filter(Boolean).join('\n')
+    const { data: newLead, error: insertError } = await ctx.supabase.from('leads')
+      .insert({
+        organization_id: ctx.profile.organization_id,
+        full_name: parsedInput.data.referralName,
+        phone: parsedInput.data.phoneNumber,
+        source: 'referral',
+        status: 'new',
+        priority: 'medium',
+        notes: leadNotes,
+        referred_by_name: originalLead.full_name,
+        referred_by_relation: referral.relation?.trim() || null,
+        assigned_to: call.agent_id,
+        assigned_at: call.agent_id ? new Date().toISOString() : null,
+      } as never).select('id').single() as { data: { id: string } | null; error: unknown }
+    if (insertError || !newLead) {
+      await ctx.supabase.from('calls').update({ referral: call.referral as never } as never)
+        .eq('id', call.id).eq('organization_id', ctx.profile.organization_id).is('referral', null)
+      throw insertError ?? new Error('Could not create the referred lead.')
+    }
+
+    const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+      lead_id: originalLead.id,
+      organization_id: ctx.profile.organization_id,
+      performed_by: ctx.profile.id,
+      type: 'note',
+      title: 'Referral converted to a new lead.',
+      body: `${parsedInput.data.referralName} was created as a referral lead.`,
+      metadata: { call_id: call.id, referred_lead_id: newLead.id },
+    } as never)
+    if (activityError) console.error('Referral lead created, but original lead activity could not be logged:', activityError)
+
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${originalLead.id}`)
+    revalidatePath(`/leads/${newLead.id}`)
+    return { success: true, data: { id: newLead.id }, message: 'Referral converted to a new lead.' }
+  } catch (error) {
+    console.error('Failed to convert AI referral:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not create a lead from this referral.' }
+  }
+}
+
 export async function createLeadAction(input: CreateLeadInput): Promise<ActionResult<{ id: string }>> {
   const parsed = createLeadSchema.safeParse(input)
   if (!parsed.success) {
@@ -70,7 +654,9 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     phone: data.phone,
     email: data.email || null,
     alternate_phone: data.alternate_phone || null,
-    source: data.source,
+    source: data.is_referral ? 'referral' : data.source,
+    referred_by_name: data.is_referral ? data.referred_by_name || null : null,
+    referred_by_relation: data.is_referral ? data.referred_by_relation || null : null,
     status: data.status,
     priority: data.priority,
     interested_in: data.interested_in || null,
@@ -100,7 +686,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     type: 'note',
     title: 'Lead created',
     body: data.notes || null,
-    metadata: { source: data.source, assigned_to: assignedTo },
+    metadata: { source: data.is_referral ? 'referral' : data.source, assigned_to: assignedTo },
   } as never)
 
   revalidatePath('/leads')
@@ -118,7 +704,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
         userId: assignedTo,
         type: 'lead_assigned',
         title: 'New Lead Assigned 👤',
-        body: `${data.full_name} is now assigned to you. Source: ${data.source.toUpperCase()}.`,
+        body: `${data.full_name} is now assigned to you. Source: ${(data.is_referral ? 'referral' : data.source).toUpperCase()}.`,
         data: { lead_id: lead.id },
       }).catch((err) => console.error('Failed to dispatch lead assignment notification:', err))
     }

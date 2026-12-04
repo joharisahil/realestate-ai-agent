@@ -1,0 +1,3 @@
+ALTER TABLE public.calls
+  ADD COLUMN IF NOT EXISTS transcript TEXT,
+  ADD COLUMN IF NOT EXISTS ai_insights JSONB;

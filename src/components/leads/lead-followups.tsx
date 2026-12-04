@@ -33,9 +33,11 @@ const TYPE_LABELS: Record<string, string> = {
 export default function LeadFollowups({
   leadId,
   followups,
+  properties,
 }: {
   leadId: string
   followups: FollowUpDetail[]
+  properties: Array<{ id: string; title: string; location: string }>
 }) {
   const router = useRouter()
   const [isCreateOpen, setIsCreateOpen] = useState(false)
@@ -345,6 +347,7 @@ export default function LeadFollowups({
       {/* Dialog for Scheduling new followup */}
       <CreateFollowUpDialog
         leadId={leadId}
+        properties={properties}
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
       />

@@ -3,12 +3,50 @@ import { createAdminClient } from '@/lib/supabase/admin'
 
 const hangup = () => NextResponse.json({ action: 'hangup' })
 
-export async function POST(request: NextRequest) {
+async function handleFlowRequest(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const type = searchParams.get('type')
   const leadId = searchParams.get('leadId')
 
   if (type === 'end') return hangup()
+  if (type === 'followup') {
+    const followupId = searchParams.get('followupId')
+    if (!followupId) return hangup()
+
+    const admin = createAdminClient()
+    const { data: followup, error: followupError } = await admin
+      .from('followups')
+      .select('id, lead_id, assigned_to, notes')
+      .eq('id', followupId)
+      .eq('type', 'call')
+      .maybeSingle() as { data: { id: string; lead_id: string; assigned_to: string | null; notes: string | null } | null; error: unknown }
+    if (followupError || !followup?.assigned_to) return hangup()
+
+    const { data: lead } = await admin.from('leads').select('full_name').eq('id', followup.lead_id)
+      .maybeSingle() as { data: { full_name: string } | null }
+    const { data: agent } = await admin.from('profiles').select('phone').eq('id', followup.assigned_to)
+      .maybeSingle() as { data: { phone: string | null } | null }
+    const propertyName = followup.notes?.match(/(?:property|listing)\s*:\s*(.+)/i)?.[1]?.trim() ?? null
+    // These values will be used by the IVR prompt once audio playback is added.
+    void lead?.full_name
+    void propertyName
+    if (!agent?.phone) return hangup()
+
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
+    const callerId = process.env.AINVOX_CALLER_ID
+    if (!callerId) return hangup()
+    return NextResponse.json({
+      action: 'Dial',
+      callerId,
+      numbers: [agent.phone],
+      timeout: 25,
+      record: 'true',
+      recordStatusUrl: `${appUrl}/api/webhooks/ainvox/recording-status`,
+      callStatusUrl: `${appUrl}/api/webhooks/ainvox/status?leg=agent`,
+      flowUrl: `${appUrl}/api/webhooks/ainvox/flow?type=end`,
+    })
+  }
+
   if (!leadId || (type !== 'agent' && type !== 'bridge')) {
     return NextResponse.json({ action: 'hangup' }, { status: 400 })
   }
@@ -41,10 +79,10 @@ export async function POST(request: NextRequest) {
       action: 'Dial',
       callerId,
       numbers: [agent.phone],
-      timeout: 30,
+      timeout: 25,
       record: 'true',
       recordStatusUrl,
-      callStatusUrl,
+      callStatusUrl: `${callStatusUrl}?leg=agent`,
       flowUrl: `${appUrl}/api/webhooks/ainvox/flow?type=bridge&leadId=${encodeURIComponent(lead.id)}`,
     })
   }
@@ -54,10 +92,19 @@ export async function POST(request: NextRequest) {
     action: 'Dial',
     callerId,
     numbers: [lead.phone],
-    timeout: 30,
+    timeout: 25,
     record: 'true',
     recordStatusUrl,
-    callStatusUrl,
+    callStatusUrl: `${callStatusUrl}?leg=client`,
     flowUrl: `${appUrl}/api/webhooks/ainvox/flow?type=end`,
   })
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    return await handleFlowRequest(request)
+  } catch (error) {
+    console.error('WEBHOOK CRASH:', error)
+    return NextResponse.json({ error: 'Internal Error' }, { status: 200 })
+  }
 }

@@ -10,6 +10,7 @@ export interface FollowUpDetail {
   due_at: string
   status: 'pending' | 'completed' | 'cancelled'
   type: 'call' | 'whatsapp' | 'email' | 'site_visit' | 'other'
+  property_id?: string | null
   notes: string | null
   completed_at: string | null
   completed_by: string | null

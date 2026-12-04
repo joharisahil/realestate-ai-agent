@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/process-followups",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/send-visit-reminders",
+      "schedule": "* * * * *"
+    }
+  ]
+}

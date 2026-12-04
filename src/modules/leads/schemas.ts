@@ -16,6 +16,9 @@ export const createLeadSchema = z.object({
     'facebook', 'instagram', 'whatsapp', 'website',
     'magicbricks', 'housing', 'manual', 'api', 'referral', '99acres',
   ]).default('manual'),
+  is_referral: z.boolean().optional().default(false),
+  referred_by_name: z.string().max(100).optional().or(z.literal('')),
+  referred_by_relation: z.enum(['friend', 'family', 'colleague', 'other']).optional().or(z.literal('')),
   status: z.enum([
     'new', 'contacted', 'interested', 'site_visit_scheduled',
     'site_visit_done', 'negotiation', 'converted', 'lost', 'junk',

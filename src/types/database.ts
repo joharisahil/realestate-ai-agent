@@ -110,6 +110,8 @@ export interface Database {
           raw_payload: Json | null
           instagram_thread_id: string | null
           facebook_lead_id: string | null
+          referred_by_name: string | null
+          referred_by_relation: string | null
         }
         Insert: {
           id?: string
@@ -132,6 +134,8 @@ export interface Database {
           raw_payload?: Json | null
           instagram_thread_id?: string | null
           facebook_lead_id?: string | null
+          referred_by_name?: string | null
+          referred_by_relation?: string | null
         }
         Update: {
           id?: string
@@ -154,6 +158,8 @@ export interface Database {
           raw_payload?: Json | null
           instagram_thread_id?: string | null
           facebook_lead_id?: string | null
+          referred_by_name?: string | null
+          referred_by_relation?: string | null
         }
       }
       properties: {
@@ -175,6 +181,8 @@ export interface Database {
           owner_info: Json | null
           description: string | null
           is_featured: boolean
+          latitude: number | null
+          longitude: number | null
         }
         Insert: {
           id?: string
@@ -194,6 +202,8 @@ export interface Database {
           owner_info?: Json | null
           description?: string | null
           is_featured?: boolean
+          latitude?: number | null
+          longitude?: number | null
         }
         Update: {
           id?: string
@@ -213,6 +223,8 @@ export interface Database {
           owner_info?: Json | null
           description?: string | null
           is_featured?: boolean
+          latitude?: number | null
+          longitude?: number | null
         }
       }
       calls: {
@@ -229,6 +241,23 @@ export interface Database {
           recording_url: string | null
           ainvox_uuid: string | null
           notes: string | null
+          transcript: string | null
+          ai_insights: Json | null
+          ai_approved: boolean
+          requirements_override: Json | null
+          followup_id: string | null
+          referral: Json | null
+          agent_attempts: number
+          client_attempts: number
+          agent_status: string | null
+          client_status: string | null
+          ringing_at: string | null
+          answered_at: string | null
+          ring_timeout_seconds: number | null
+          agent_ringing_at: string | null
+          agent_answered_at: string | null
+          client_ringing_at: string | null
+          client_answered_at: string | null
         }
         Insert: {
           id?: string
@@ -243,6 +272,23 @@ export interface Database {
           recording_url?: string | null
           ainvox_uuid?: string | null
           notes?: string | null
+          transcript?: string | null
+          ai_insights?: Json | null
+          ai_approved?: boolean
+          requirements_override?: Json | null
+          followup_id?: string | null
+          referral?: Json | null
+          agent_attempts?: number
+          client_attempts?: number
+          agent_status?: string | null
+          client_status?: string | null
+          ringing_at?: string | null
+          answered_at?: string | null
+          ring_timeout_seconds?: number | null
+          agent_ringing_at?: string | null
+          agent_answered_at?: string | null
+          client_ringing_at?: string | null
+          client_answered_at?: string | null
         }
         Update: {
           id?: string
@@ -257,6 +303,55 @@ export interface Database {
           recording_url?: string | null
           ainvox_uuid?: string | null
           notes?: string | null
+          transcript?: string | null
+          ai_insights?: Json | null
+          ai_approved?: boolean
+          requirements_override?: Json | null
+          followup_id?: string | null
+          referral?: Json | null
+          agent_attempts?: number
+          client_attempts?: number
+          agent_status?: string | null
+          client_status?: string | null
+          ringing_at?: string | null
+          answered_at?: string | null
+          ring_timeout_seconds?: number | null
+          agent_ringing_at?: string | null
+          agent_answered_at?: string | null
+          client_ringing_at?: string | null
+          client_answered_at?: string | null
+        }
+      }
+      property_shares: {
+        Row: {
+          id: string
+          organization_id: string
+          lead_id: string
+          property_id: string
+          sent_by: string | null
+          message_id: string | null
+          status: 'sent' | 'delivered' | 'read' | 'failed'
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          lead_id: string
+          property_id: string
+          sent_by?: string | null
+          message_id?: string | null
+          status?: 'sent' | 'delivered' | 'read' | 'failed'
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          lead_id?: string
+          property_id?: string
+          sent_by?: string | null
+          message_id?: string | null
+          status?: 'sent' | 'delivered' | 'read' | 'failed'
+          created_at?: string
         }
       }
       activities: {
@@ -311,6 +406,10 @@ export interface Database {
           template: string | null
           notes: string | null
           snoozed_until: string | null
+          attempts: number
+          last_attempt_at: string | null
+          reminder_sent: boolean
+          property_id: string | null
         }
         Insert: {
           id?: string
@@ -325,6 +424,10 @@ export interface Database {
           template?: string | null
           notes?: string | null
           snoozed_until?: string | null
+          attempts?: number
+          last_attempt_at?: string | null
+          reminder_sent?: boolean
+          property_id?: string | null
         }
         Update: {
           id?: string
@@ -339,6 +442,10 @@ export interface Database {
           template?: string | null
           notes?: string | null
           snoozed_until?: string | null
+          attempts?: number
+          last_attempt_at?: string | null
+          reminder_sent?: boolean
+          property_id?: string | null
         }
       }
       attendance: {

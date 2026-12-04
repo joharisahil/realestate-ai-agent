@@ -66,11 +66,24 @@ export async function createFollowUpAction(
   const { profile, supabase } = ctx
   const data = parsed.data
 
+  if (data.type === 'site_visit' && !data.property_id) {
+    return { success: false, error: 'Select a property for the site visit.' }
+  }
+  if (data.type === 'site_visit' && data.property_id) {
+    const { data: property, error: propertyError } = await supabase.from('properties')
+      .select('id').eq('id', data.property_id).eq('organization_id', profile.organization_id).maybeSingle() as {
+        data: { id: string } | null; error: unknown
+      }
+    if (propertyError) throw propertyError
+    if (!property) return { success: false, error: 'Selected property was not found in your organization.' }
+  }
+
   const insertData = {
     organization_id: profile.organization_id,
     lead_id: data.lead_id,
     due_at: new Date(data.due_at).toISOString(),
     type: data.type,
+    property_id: data.type === 'site_visit' ? data.property_id ?? null : null,
     notes: data.notes || null,
     assigned_to: data.assigned_to || profile.id,
     status: 'pending',

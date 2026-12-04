@@ -9,14 +9,15 @@ function getBasicAuthToken() {
   return btoa(`${publicKey}:${secretKey}`)
 }
 
-export async function initiateAinvoxCall(
+async function createAinvoxCall(
   phoneNumber: string,
-  flowType: 'agent' | 'customer',
-  leadId: string
+  flowUrl: string,
+  callStatusUrl?: string
 ): Promise<{ uuid: string }> {
   const callerId = process.env.AINVOX_CALLER_ID
   if (!callerId) throw new Error('AINVOX_CALLER_ID must be configured.')
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  console.log('Using Ainvox Callback URL:', process.env.NEXT_PUBLIC_APP_URL)
   const response = await fetch(AINVOX_CALLS_URL, {
     method: 'POST',
     headers: {
@@ -26,8 +27,8 @@ export async function initiateAinvoxCall(
     body: JSON.stringify({
       phoneNumber,
       callerId,
-      flowUrl: `${appUrl}/api/webhooks/ainvox/flow?type=${flowType}&leadId=${encodeURIComponent(leadId)}`,
-      callStatusUrl: `${appUrl}/api/webhooks/ainvox/status`,
+      flowUrl,
+      callStatusUrl: callStatusUrl || `${appUrl}/api/webhooks/ainvox/status`,
       recordStatusUrl: `${appUrl}/api/webhooks/ainvox/recording-status`,
     }),
     cache: 'no-store',
@@ -47,4 +48,41 @@ export async function initiateAinvoxCall(
   const uuid = result.uuid || result.data?.uuid
   if (!uuid) throw new Error('Ainvox call response did not include a uuid.')
   return { uuid }
+}
+
+export async function initiateAinvoxCall(
+  phoneNumber: string,
+  flowType: 'agent' | 'customer',
+  leadId: string
+): Promise<{ uuid: string }> {
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  return createAinvoxCall(
+    phoneNumber,
+    `${appUrl}/api/webhooks/ainvox/flow?type=${flowType}&leadId=${encodeURIComponent(leadId)}`,
+    `${appUrl}/api/webhooks/ainvox/status?leg=${flowType === 'agent' ? 'agent' : 'client'}`
+  )
+}
+
+/** Starts a direct retry call for one bridge leg; the status callback identifies that leg. */
+export async function initiateAinvoxLegCall(
+  phoneNumber: string,
+  leg: 'agent' | 'client'
+): Promise<{ uuid: string }> {
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  return createAinvoxCall(
+    phoneNumber,
+    `${appUrl}/api/webhooks/ainvox/flow?type=end`,
+    `${appUrl}/api/webhooks/ainvox/status?leg=${leg}`
+  )
+}
+
+export async function initiateAinvoxFollowupCall(
+  phoneNumber: string,
+  followupId: string
+): Promise<{ uuid: string }> {
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  return createAinvoxCall(
+    phoneNumber,
+    `${appUrl}/api/webhooks/ainvox/flow?type=followup&followupId=${encodeURIComponent(followupId)}`
+  )
 }

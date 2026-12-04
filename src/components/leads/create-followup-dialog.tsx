@@ -15,10 +15,12 @@ const FOLLOWUP_TYPES = [
 
 export default function CreateFollowUpDialog({
   leadId,
+  properties,
   isOpen,
   onClose,
 }: {
   leadId: string
+  properties: Array<{ id: string; title: string; location: string }>
   isOpen: boolean
   onClose: () => void
 }) {
@@ -38,6 +40,7 @@ export default function CreateFollowUpDialog({
     return localISOTime
   })
   const [notes, setNotes] = useState('')
+  const [propertyId, setPropertyId] = useState('')
 
   if (!isOpen) return null
 
@@ -50,6 +53,7 @@ export default function CreateFollowUpDialog({
       lead_id: leadId,
       due_at: dueAt,
       type,
+      property_id: propertyId || null,
       notes,
     })
 
@@ -122,6 +126,17 @@ export default function CreateFollowUpDialog({
               })}
             </div>
           </div>
+
+          {type === 'site_visit' && (
+            <div>
+              <label htmlFor="site_visit_property" className="text-xs font-semibold text-slate-700 block mb-1.5">Property to visit</label>
+              <select id="site_visit_property" required value={propertyId} onChange={event => setPropertyId(event.target.value)} className="input-field">
+                <option value="">Select a property</option>
+                {properties.map(property => <option key={property.id} value={property.id}>{property.title} — {property.location}</option>)}
+              </select>
+              {!properties.length && <p className="mt-1 text-xs text-amber-700">No available properties were found in your inventory.</p>}
+            </div>
+          )}
 
           {/* Due At */}
           <div>

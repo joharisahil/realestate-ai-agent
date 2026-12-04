@@ -1,12 +1,39 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { Plus, Search, Filter } from 'lucide-react'
-import LeadCard from '@/components/leads/lead-card'
-import LeadsEmptyState from '@/components/leads/leads-empty-state'
+import { Plus } from 'lucide-react'
+import LeadKpiCards from '@/components/leads/lead-kpi-cards'
+import LeadToolbar from '@/components/leads/lead-toolbar'
+import LeadsDataTable from '@/components/leads/leads-data-table'
+import LeadPagination from '@/components/leads/lead-pagination'
+import { getPaginatedLeads, type PaginatedLeadFilters } from '@/modules/leads/queries'
+
+type SearchParams = Record<string, string | string[] | undefined>
 
 interface LeadsPageProps {
-  searchParams: Promise<{ status?: string; source?: string; q?: string }>
+  searchParams: Promise<SearchParams>
+}
+
+const VALID_STATUSES = new Set([
+  'new', 'contacted', 'interested', 'site_visit_scheduled', 'site_visit_done',
+  'negotiation', 'converted', 'lost', 'junk',
+])
+const VALID_PRIORITIES = new Set(['low', 'medium', 'high', 'hot'])
+const VALID_SOURCES = new Set(['facebook', 'instagram', 'whatsapp', 'website', 'magicbricks', 'housing', 'manual', 'api', 'referral', '99acres'])
+
+function firstValue(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function readEnum(value: string | undefined, valid: Set<string>) {
+  const normalized = value?.trim().toLowerCase()
+  return normalized && valid.has(normalized) ? normalized : undefined
+}
+
+function readPageNumber(value: string | undefined, fallback: number) {
+  if (!value || !/^\d+$/.test(value)) return fallback
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? Math.min(parsed, 1_000_000) : fallback
 }
 
 export default async function LeadsPage({ searchParams }: LeadsPageProps) {
@@ -14,131 +41,45 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const { status, source, q } = await searchParams
+  const rawParams = await searchParams
+  const rawSearch = firstValue(rawParams.search) ?? firstValue(rawParams.q)
+  const rawAssignedTo = firstValue(rawParams.assigned_to)?.trim()
+  const filters: PaginatedLeadFilters = {
+    search: rawSearch?.trim().slice(0, 120) || undefined,
+    status: readEnum(firstValue(rawParams.status), VALID_STATUSES),
+    priority: readEnum(firstValue(rawParams.priority), VALID_PRIORITIES),
+    source: readEnum(firstValue(rawParams.source), VALID_SOURCES),
+    assigned_to: rawAssignedTo && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawAssignedTo)
+      ? rawAssignedTo
+      : undefined,
+    sort: firstValue(rawParams.sort) === 'oldest' ? 'oldest' : 'latest',
+    page: readPageNumber(firstValue(rawParams.page), 1),
+    limit: Math.min(100, readPageNumber(firstValue(rawParams.limit), 50)),
+  }
 
-  // Get profile for org
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('organization_id')
-    .eq('id', user.id)
-    .single() as { data: { organization_id: string } | null }
-
-  if (!profile) redirect('/login')
-
-  // Fetch leads with assigned agent info
-  let query = supabase
-    .from('leads')
-    .select(`
-      id, full_name, phone, email, source, status, priority,
-      interested_in, budget_min, budget_max, location_preference,
-      created_at, assigned_to,
-      profiles:assigned_to ( full_name, avatar_url )
-    `)
-    .eq('organization_id', profile.organization_id)
-    .order('created_at', { ascending: false })
-    .limit(50)
-
-  if (status && status !== 'all') query = query.eq('status', status)
-  if (source && source !== 'all') query = query.eq('source', source)
-  if (q) query = query.ilike('full_name', `%${q}%`)
-
-  const { data: leads } = await query as { data: Array<{
-    id: string; full_name: string; phone: string; email: string | null;
-    source: string; status: string; priority: string;
-    interested_in: string | null; budget_min: number | null;
-    budget_max: number | null; location_preference: string | null;
-    created_at: string; assigned_to: string | null;
-    profiles: { full_name: string; avatar_url: string | null } | null;
-  }> | null }
-
-  // Status counts for filter tabs
-  const { data: counts } = await supabase
-    .from('leads')
-    .select('status')
-    .eq('organization_id', profile.organization_id) as { data: Array<{ status: string }> | null }
-
-  const statusCounts = (counts ?? []).reduce<Record<string, number>>((acc, l) => {
-    acc[l.status] = (acc[l.status] ?? 0) + 1
-    return acc
-  }, {})
-  const totalLeads = counts?.length ?? 0
-
-  const STATUS_TABS = [
-    { key: 'all', label: 'All', count: totalLeads },
-    { key: 'new', label: 'New', count: statusCounts.new ?? 0 },
-    { key: 'contacted', label: 'Contacted', count: statusCounts.contacted ?? 0 },
-    { key: 'interested', label: 'Interested', count: statusCounts.interested ?? 0 },
-    { key: 'converted', label: 'Converted', count: statusCounts.converted ?? 0 },
-  ]
-
-  const activeStatus = status ?? 'all'
+  const { leads, totalCount, stats } = await getPaginatedLeads(filters)
+  const view = firstValue(rawParams.view) === 'kanban' ? 'kanban' : 'table'
 
   return (
-    <div className="space-y-4 animate-fade-in-up">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    <div className="mx-auto w-full max-w-[1600px] space-y-5 animate-fade-in-up">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Leads</h1>
-          <p className="text-slate-500 text-sm mt-0.5">{totalLeads} total leads</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Leads</h1>
+          <p className="mt-0.5 text-sm text-slate-500">Manage your pipeline and customer relationships</p>
         </div>
         <Link
           href="/leads/new"
-          className="gradient-brand text-white font-semibold rounded-xl px-4 py-2.5 text-sm flex items-center gap-2 active:scale-95 transition-all shadow-glow-rose"
+          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:scale-95"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="h-4 w-4" />
           Add Lead
         </Link>
       </div>
 
-      {/* Status Filter Tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-        {STATUS_TABS.map((tab) => (
-          <Link
-            key={tab.key}
-            href={tab.key === 'all' ? '/leads' : `/leads?status=${tab.key}`}
-            className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-medium transition-all ${
-              activeStatus === tab.key
-                ? 'bg-blue-50 text-blue-600 border border-blue-200'
-                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {tab.label}
-            {tab.count > 0 && (
-              <span className={`text-[10px] rounded-full px-1.5 py-0.5 font-bold ${
-                activeStatus === tab.key ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'
-              }`}>
-                {tab.count}
-              </span>
-            )}
-          </Link>
-        ))}
-      </div>
-
-      {/* Search bar */}
-      <div className="relative">
-        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-        <form method="GET" action="/leads">
-          {status && <input type="hidden" name="status" value={status} />}
-          <input
-            name="q"
-            type="search"
-            defaultValue={q}
-            placeholder="Search leads by name..."
-            className="input-field pl-10"
-          />
-        </form>
-      </div>
-
-      {/* Leads List */}
-      {!leads || leads.length === 0 ? (
-        <LeadsEmptyState />
-      ) : (
-        <div className="space-y-3">
-          {leads.map((lead) => (
-            <LeadCard key={lead.id} lead={lead} />
-          ))}
-        </div>
-      )}
+      <LeadKpiCards stats={stats} />
+      <LeadToolbar search={filters.search} status={filters.status} priority={filters.priority} source={filters.source} view={view} />
+      <LeadsDataTable leads={leads} totalCount={totalCount} stats={stats} page={filters.page ?? 1} limit={filters.limit ?? 50} view={view} />
+      {view === 'table' && <LeadPagination page={filters.page ?? 1} totalCount={totalCount} limit={filters.limit ?? 50} />}
     </div>
   )
 }

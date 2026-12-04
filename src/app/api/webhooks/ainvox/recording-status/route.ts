@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 function toPlaybackUrl(value: unknown): string | null {
@@ -94,6 +94,33 @@ export async function POST(request: NextRequest) {
         .eq('id', activity.id)
       if (activityUpdateError) throw activityUpdateError
     }
+
+    // Run after the webhook response is sent so the provider is not held open
+    // while transcription and analysis complete.
+    after(async () => {
+      try {
+        const appUrl = process.env.NEXT_PUBLIC_APP_URL
+        const cronSecret = process.env.CRON_SECRET
+        if (!appUrl || !cronSecret) {
+          console.error('Failed to trigger AI job: NEXT_PUBLIC_APP_URL or CRON_SECRET is not configured.')
+          return
+        }
+
+        const response = await fetch(`${appUrl.replace(/\/$/, '')}/api/jobs/process-call`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cronSecret}`,
+          },
+          body: JSON.stringify({ callId: call.id }),
+        })
+        if (!response.ok) {
+          console.error(`Failed to trigger AI job: process-call returned HTTP ${response.status}.`)
+        }
+      } catch (triggerError) {
+        console.error('Failed to trigger AI job:', triggerError)
+      }
+    })
 
     return NextResponse.json({ success: true })
   } catch (error) {
