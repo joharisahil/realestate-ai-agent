@@ -1,6 +1,7 @@
-import { after, NextRequest, NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { initiateAinvoxLegCall } from '@/services/ainvox.service'
+import { enqueueLead } from '@/services/queue.service'
 
 const STATUS_MAP: Record<string, string> = {
   queued: 'queued',
@@ -42,14 +43,30 @@ function getPlaybackUrl(value: unknown): string | null {
   return `/api/webhooks/ainvox/recording?path=${encodeURIComponent(recording.replace(/^\/+/, ''))}`
 }
 
-export async function POST(request: NextRequest) {
+export async function POST(request: Request) {
+  console.log('🚀 Ainvox Status Webhook Hit:', request.url)
   try {
-    const contentType = request.headers.get('content-type') || ''
-    const payload = contentType.includes('application/json')
-      ? await request.json()
-      : Object.fromEntries((await request.formData()).entries())
+    let payload: Record<string, unknown>
+    try {
+      const contentType = (request.headers.get('content-type') || '').toLowerCase().split(';', 1)[0].trim()
+      if (contentType === 'application/json' || contentType.endsWith('+json')) {
+        const parsed: unknown = await request.json()
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return NextResponse.json({ error: 'Webhook payload must be a JSON object.' }, { status: 400 })
+        }
+        payload = parsed as Record<string, unknown>
+      } else if (contentType === 'application/x-www-form-urlencoded' || contentType === 'multipart/form-data') {
+        payload = Object.fromEntries((await request.formData()).entries())
+      } else {
+        return NextResponse.json({ error: 'Unsupported Content-Type.' }, { status: 400 })
+      }
+    } catch (parseError) {
+      console.error('Ainvox status payload parsing failed:', parseError)
+      return NextResponse.json({ error: 'Invalid webhook payload.' }, { status: 400 })
+    }
+
     const data = payload?.data && typeof payload.data === 'object' ? payload.data : payload
-    const uuid = data.uuid || data.callUuid || data.call_uuid
+    const uuid = data.uuid || data.callUuid || data.call_uuid || data.CallSid || data.callSid || data.call_sid
     const rawStatus = String(data.status || data.callStatus || data.call_status || '').toLowerCase()
     const providerError = String(data.error || data.message || data.reason || '')
     const providerErrorCode = Number(data.code || data.errorCode || data.error_code || data.statusCode || data.status_code)
@@ -63,9 +80,9 @@ export async function POST(request: NextRequest) {
     const admin = createAdminClient()
     const { data: callLog } = await admin
       .from('calls')
-      .select('id, lead_id, organization_id, agent_id, status, duration, recording_url, followup_id, created_at, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at')
+      .select('id, lead_id, organization_id, agent_id, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at')
       .eq('ainvox_uuid', String(uuid))
-      .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; status: string; duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string; agent_attempts: number; client_attempts: number; agent_status: string | null; client_status: string | null; ringing_at: string | null; answered_at: string | null; ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null; client_ringing_at: string | null; client_answered_at: string | null } | null }
+      .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; status: string; duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string; notes: string | null; agent_attempts: number; client_attempts: number; agent_status: string | null; client_status: string | null; ringing_at: string | null; answered_at: string | null; ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null; client_ringing_at: string | null; client_answered_at: string | null } | null }
 
     if (!callLog) return NextResponse.json({ error: 'Call log not found.' }, { status: 404 })
 
@@ -174,22 +191,39 @@ export async function POST(request: NextRequest) {
           await new Promise(resolve => setTimeout(resolve, 5_000))
           try {
             const { data: lead, error: leadError } = await admin.from('leads')
-              .select('id, organization_id, assigned_to, phone')
-              .eq('id', callLog.lead_id).maybeSingle() as { data: { id: string; organization_id: string; assigned_to: string | null; phone: string | null } | null; error: unknown }
+              .select('id, organization_id, phone')
+              .eq('id', callLog.lead_id).maybeSingle() as { data: { id: string; organization_id: string; phone: string | null } | null; error: unknown }
             if (leadError) throw leadError
             if (!lead) throw new Error('Lead for retry call was not found.')
 
-            let targetPhone = lead.phone
             if (leg === 'agent') {
-              if (!lead.assigned_to) throw new Error('Lead has no assigned agent.')
-              const { data: agent, error: agentError } = await admin.from('profiles')
-                .select('phone').eq('id', lead.assigned_to).maybeSingle() as { data: { phone: string | null } | null; error: unknown }
-              if (agentError) throw agentError
-              targetPhone = agent?.phone ?? null
+              const rootCallId = callLog.notes?.match(/routing chain ([0-9a-f-]+)/i)?.[1] || callLog.id
+              const { data: chainCalls, error: chainError } = await admin.from('calls')
+                .select('id, agent_id, notes').eq('lead_id', lead.id)
+                .not('agent_id', 'is', null) as { data: Array<{ id: string; agent_id: string | null; notes: string | null }> | null; error: unknown }
+              if (chainError) throw chainError
+              const excludedAgentIds = (chainCalls || [])
+                .filter((call) => call.id === rootCallId || call.notes?.includes(`routing chain ${rootCallId}`))
+                .map((call) => call.agent_id)
+                .filter((id): id is string => Boolean(id))
+              const queued = await enqueueLead(
+                lead.id,
+                /queue priority 1(?:\.|;|$)/i.test(callLog.notes || ''),
+                lead.organization_id,
+                {
+                  callAttempt: currentAttempts + 1,
+                  retryChainId: rootCallId,
+                  excludedAgentIds,
+                  notifyAfterHours: false,
+                }
+              )
+              console.info(`Ainvox agent retry for lead ${lead.id} queued for ${queued.scheduledAt}.`)
+              return
             }
+            const targetPhone = lead.phone
             if (!targetPhone) throw new Error(`No phone number is available for the ${leg} retry.`)
 
-            const { uuid: retryUuid } = await initiateAinvoxLegCall(targetPhone, leg)
+            const { uuid: retryUuid } = await initiateAinvoxLegCall(targetPhone, 'client')
             const { error: insertError } = await admin.from('calls').insert({
               organization_id: callLog.organization_id,
               lead_id: callLog.lead_id,
@@ -211,7 +245,7 @@ export async function POST(request: NextRequest) {
               organization_id: callLog.organization_id,
               performed_by: callLog.agent_id,
               type: 'call',
-              title: `Call Failed: Could not start ${leg} retry.`,
+              title: `Call Failed: Could not queue ${leg} retry.`,
               body: retryError instanceof Error ? retryError.message : 'Ainvox retry request failed.',
               metadata: { call_id: callLog.id, leg, reason: 'retry_request_failed', attempted_retry: currentAttempts + 1 },
             } as never)
@@ -311,6 +345,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error('WEBHOOK CRASH:', error)
-    return NextResponse.json({ error: 'Internal Error' }, { status: 200 })
+    return NextResponse.json({ error: 'Webhook failed' }, { status: 200 })
   }
 }

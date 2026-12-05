@@ -1,61 +1,88 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { initiateAinvoxCall } from '@/services/ainvox.service'
+import { getLeadRoutingPropertyId, getNextAutoCallAgent, type RoutableAgent } from '@/services/auto-call-routing.service'
+import type { EnqueueCallOptions } from '@/services/queue.service'
 
-/** Starts an Ainvox call to the assigned agent and records the bridge lifecycle. */
+interface CallLead {
+  id: string
+  full_name: string
+  phone: string | null
+  organization_id: string
+  assigned_to: string | null
+  interested_in: string | null
+  metadata: unknown
+}
+
+/** Starts an immediate automated call, used by the receptionist's explicit bypass action. */
 export class CallService {
   static async triggerAgentCall(leadId: string): Promise<boolean> {
     const admin = createAdminClient()
-    const { data: lead } = await admin
-      .from('leads')
-      .select('id, full_name, phone, organization_id, assigned_to')
-      .eq('id', leadId)
-      .single() as {
-        data: { id: string; full_name: string; phone: string; organization_id: string; assigned_to: string | null } | null
-      }
-
+    const { data: lead } = await admin.from('leads')
+      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata')
+      .eq('id', leadId).maybeSingle() as { data: CallLead | null }
     if (!lead) {
       console.error(`Ainvox call skipped: lead ${leadId} was not found.`)
       return false
     }
-    if (!lead.assigned_to) {
-      console.log(`Ainvox call skipped: no agent is assigned to lead ${leadId}.`)
+
+    const propertyId = await getLeadRoutingPropertyId(lead.organization_id, lead.interested_in, lead.metadata)
+    const agent = await getNextAutoCallAgent(lead.organization_id, propertyId)
+    if (!agent) {
+      console.log(`Ainvox call skipped: no available priority agent for lead ${leadId}.`)
+      return false
+    }
+    return this.startCall(lead, agent)
+  }
+
+  /** Starts the agent selected by the queue dispatcher after it has checked availability. */
+  static async triggerAgentCallForAgent(leadId: string, agentId: string, callOptions: EnqueueCallOptions = {}): Promise<boolean> {
+    const admin = createAdminClient()
+    const { data: lead } = await admin.from('leads')
+      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata')
+      .eq('id', leadId).maybeSingle() as { data: CallLead | null }
+    if (!lead) return false
+
+    const { data: agent } = await admin.from('profiles')
+      .select('id, full_name, phone, routing_priority')
+      .eq('id', agentId).eq('organization_id', lead.organization_id)
+      .eq('is_active', true).eq('is_available', true).maybeSingle() as {
+        data: { id: string; full_name: string; phone: string | null; routing_priority: number } | null
+      }
+    if (!agent?.phone) return false
+    return this.startCall(lead, { ...agent, phone: agent.phone }, callOptions)
+  }
+
+  private static async startCall(lead: CallLead, agent: RoutableAgent, callOptions: EnqueueCallOptions = {}): Promise<boolean> {
+    if (!agent.phone) return false
+    const admin = createAdminClient()
+    const { data: callLog, error: callError } = await admin.from('calls').insert({
+      organization_id: lead.organization_id,
+      lead_id: lead.id,
+      agent_id: agent.id,
+      direction: 'outbound',
+      status: 'initiated',
+      agent_attempts: callOptions.callAttempt || 0,
+      notes: callOptions.retryChainId ? `Automatic agent retry; routing chain ${callOptions.retryChainId}.` : null,
+    } as never).select('id').single() as { data: { id: string } | null; error: unknown }
+    if (callError || !callLog) {
+      console.error('Failed to create Ainvox call log:', callError)
       return false
     }
 
-    const { data: agent } = await admin
-      .from('profiles')
-      .select('id, full_name, phone')
-      .eq('id', lead.assigned_to)
-      .single() as { data: { id: string; full_name: string; phone: string | null } | null }
-
-    if (!agent?.phone) {
-      console.log(`Ainvox call skipped: assigned agent ${lead.assigned_to} has no phone number.`)
-      return false
-    }
-
-    const { data: callLog, error: callErr } = await admin
-      .from('calls')
-      .insert({
-        organization_id: lead.organization_id,
-        lead_id: lead.id,
-        agent_id: agent.id,
-        direction: 'outbound',
-        status: 'initiated',
-      } as never)
-      .select('id')
-      .single() as { data: { id: string } | null; error: unknown }
-
-    if (callErr || !callLog) {
-      console.error('Failed to create Ainvox call log:', callErr)
+    const routingChainId = callOptions.retryChainId || callLog.id
+    const { error: notesError } = await admin.from('calls').update({
+      notes: `${callOptions.retryChainId ? 'Automatic agent retry; ' : ''}routing chain ${routingChainId}; queue priority ${callOptions.isPriority ? 1 : 0}.`,
+    } as never).eq('id', callLog.id)
+    if (notesError) {
+      await admin.from('calls').update({ status: 'failed' } as never).eq('id', callLog.id)
+      console.error('Failed to initialize Ainvox call routing metadata:', notesError)
       return false
     }
 
     try {
-      const { uuid } = await initiateAinvoxCall(agent.phone, 'agent', lead.id)
-      const { error: uuidError } = await admin
-        .from('calls')
-        .update({ ainvox_uuid: uuid } as never)
-        .eq('id', callLog.id)
+      const { uuid } = await initiateAinvoxCall(agent.phone, 'agent', lead.id, agent.id)
+      const { error: uuidError } = await admin.from('calls')
+        .update({ ainvox_uuid: uuid } as never).eq('id', callLog.id)
       if (uuidError) throw uuidError
       await admin.from('lead_activities').insert({
         lead_id: lead.id,

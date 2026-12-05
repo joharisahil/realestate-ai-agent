@@ -72,6 +72,30 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(homeUrl)
   }
 
+  // Resolve the organization role on each authenticated request so route
+  // permissions take effect immediately after an administrator changes them.
+  if (user && (pathname === '/leads' || pathname.startsWith('/leads/') || pathname === '/reception' || pathname.startsWith('/reception/'))) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('roles(permissions)')
+      .eq('id', user.id)
+      .single() as { data: { roles: { permissions: Record<string, boolean> } | null } | null }
+
+    const permissions = profile?.roles?.permissions
+    const allowed = pathname === '/leads' || pathname.startsWith('/leads/')
+      ? permissions?.can_view_leads === true
+      : permissions?.can_view_reception === true
+
+    if (!allowed) {
+      const deniedUrl = request.nextUrl.clone()
+      deniedUrl.pathname = '/dashboard'
+      deniedUrl.searchParams.set('access', 'denied')
+      const redirectResponse = NextResponse.redirect(deniedUrl)
+      supabaseResponse.cookies.getAll().forEach((cookie) => redirectResponse.cookies.set(cookie))
+      return redirectResponse
+    }
+  }
+
   return supabaseResponse
 }
 

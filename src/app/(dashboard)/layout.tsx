@@ -31,6 +31,7 @@ export default async function DashboardLayout({
     <DashboardShell
         userId={user.id}
         userName={profile?.full_name ?? user.email ?? 'User'}
+        userEmail={profile?.email ?? user.email ?? ''}
         orgName={org?.name ?? 'Your Organization'}
         avatarUrl={profile?.avatar_url ?? null}
         >{children}</DashboardShell>

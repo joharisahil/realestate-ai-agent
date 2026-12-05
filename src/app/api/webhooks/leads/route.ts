@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autoAssignAgent } from '@/modules/leads/actions'
-import { CallService } from '@/services/call.service'
+import { enqueueLead } from '@/services/queue.service'
 import { NotificationService } from '@/services/notification.service'
 
 // ─── GET HANDLER: META/FACEBOOK WEBHOOK VERIFICATION ────────────────────────
@@ -267,10 +267,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to record lead in database.' }, { status: 500 })
     }
 
-    // Trigger instant outbound agent-prospect call bridge in the background
-    CallService.triggerAgentCall(lead.id).catch((err) =>
-      console.error('Failed to trigger instant agent call bridge from webhook:', err)
-    )
+    try {
+      const priorityLead = ['high', 'hot'].includes(String(body.priority || '').toLowerCase())
+      await enqueueLead(lead.id, priorityLead, orgId)
+    } catch (queueError) {
+      console.error('Meta lead was saved but could not be queued for an Ainvox call:', queueError)
+    }
 
     // Trigger realtime notification to the assigned agent
     if (assignedAgentId) {

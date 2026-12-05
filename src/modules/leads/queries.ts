@@ -54,6 +54,20 @@ async function getOrganizationContext() {
   return { supabase, organizationId: profile.organization_id }
 }
 
+export async function getPendingCallQueueCount(): Promise<number> {
+  const context = await getOrganizationContext()
+  if (!context) return 0
+  const { count, error } = await context.supabase.from('call_queue')
+    .select('id', { count: 'exact', head: true })
+    .eq('organization_id', context.organizationId)
+    .eq('status', 'pending')
+  if (error) {
+    console.error('Could not load pending call queue count:', error)
+    return 0
+  }
+  return count ?? 0
+}
+
 export async function getLeadStats(organizationId?: string): Promise<LeadsStats> {
   const context = await getOrganizationContext()
   if (!context || (organizationId && organizationId !== context.organizationId)) {

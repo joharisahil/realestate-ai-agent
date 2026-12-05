@@ -53,12 +53,15 @@ async function createAinvoxCall(
 export async function initiateAinvoxCall(
   phoneNumber: string,
   flowType: 'agent' | 'customer',
-  leadId: string
+  leadId: string,
+  agentId?: string
 ): Promise<{ uuid: string }> {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  const flowQuery = new URLSearchParams({ type: flowType, leadId })
+  if (agentId && flowType === 'agent') flowQuery.set('agentId', agentId)
   return createAinvoxCall(
     phoneNumber,
-    `${appUrl}/api/webhooks/ainvox/flow?type=${flowType}&leadId=${encodeURIComponent(leadId)}`,
+    `${appUrl}/api/webhooks/ainvox/flow?${flowQuery.toString()}`,
     `${appUrl}/api/webhooks/ainvox/status?leg=${flowType === 'agent' ? 'agent' : 'client'}`
   )
 }

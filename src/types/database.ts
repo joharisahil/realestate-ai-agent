@@ -54,10 +54,12 @@ export interface Database {
           email: string
           phone: string | null
           role: string
+          role_id: string | null
           avatar_url: string | null
           is_available: boolean
           is_active: boolean
           last_assigned_at: string | null
+          routing_priority: number
         }
         Insert: {
           id: string
@@ -68,10 +70,12 @@ export interface Database {
           email: string
           phone?: string | null
           role?: string
+          role_id?: string | null
           avatar_url?: string | null
           is_available?: boolean
           is_active?: boolean
           last_assigned_at?: string | null
+          routing_priority?: number
         }
         Update: {
           id?: string
@@ -82,11 +86,18 @@ export interface Database {
           email?: string
           phone?: string | null
           role?: string
+          role_id?: string | null
           avatar_url?: string | null
           is_available?: boolean
           is_active?: boolean
           last_assigned_at?: string | null
+          routing_priority?: number
         }
+      }
+      roles: {
+        Row: { id: string; organization_id: string; name: string; role_key: string; permissions: Json; created_at: string; updated_at: string }
+        Insert: { id?: string; organization_id: string; name: string; role_key: string; permissions?: Json; created_at?: string; updated_at?: string }
+        Update: { id?: string; organization_id?: string; name?: string; role_key?: string; permissions?: Json; created_at?: string; updated_at?: string }
       }
       leads: {
         Row: {
@@ -98,6 +109,7 @@ export interface Database {
           phone: string | null
           email: string | null
           source: string
+          interested_in: string | null
           property_type: string | null
           budget_min: number | null
           budget_max: number | null
@@ -105,6 +117,11 @@ export interface Database {
           lead_status: string
           lead_temperature: string
           assigned_agent_id: string | null
+          assigned_to: string | null
+          location_preference: string | null
+          status: string
+          priority: string
+          metadata: Json | null
           notes: string | null
           follow_up_at: string | null
           raw_payload: Json | null
@@ -122,6 +139,7 @@ export interface Database {
           phone?: string | null
           email?: string | null
           source: string
+          interested_in?: string | null
           property_type?: string | null
           budget_min?: number | null
           budget_max?: number | null
@@ -129,6 +147,11 @@ export interface Database {
           lead_status?: string
           lead_temperature?: string
           assigned_agent_id?: string | null
+          assigned_to?: string | null
+          location_preference?: string | null
+          status?: string
+          priority?: string
+          metadata?: Json | null
           notes?: string | null
           follow_up_at?: string | null
           raw_payload?: Json | null
@@ -146,6 +169,7 @@ export interface Database {
           phone?: string | null
           email?: string | null
           source?: string
+          interested_in?: string | null
           property_type?: string | null
           budget_min?: number | null
           budget_max?: number | null
@@ -153,6 +177,11 @@ export interface Database {
           lead_status?: string
           lead_temperature?: string
           assigned_agent_id?: string | null
+          assigned_to?: string | null
+          location_preference?: string | null
+          status?: string
+          priority?: string
+          metadata?: Json | null
           notes?: string | null
           follow_up_at?: string | null
           raw_payload?: Json | null
@@ -225,6 +254,70 @@ export interface Database {
           is_featured?: boolean
           latitude?: number | null
           longitude?: number | null
+        }
+      }
+      property_routing_rules: {
+        Row: {
+          id: string
+          organization_id: string
+          property_id: string
+          agent_id: string
+          priority: number
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          property_id: string
+          agent_id: string
+          priority?: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          property_id?: string
+          agent_id?: string
+          priority?: number
+          created_at?: string
+        }
+      }
+      call_queue: {
+        Row: {
+          id: string
+          organization_id: string
+          lead_id: string
+          priority: number
+          status: 'pending' | 'processing' | 'completed' | 'failed'
+          scheduled_at: string
+          attempts: number
+          retry_chain_id: string | null
+          excluded_agent_ids: string[]
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          lead_id: string
+          priority?: number
+          status?: 'pending' | 'processing' | 'completed' | 'failed'
+          scheduled_at?: string
+          attempts?: number
+          retry_chain_id?: string | null
+          excluded_agent_ids?: string[]
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          lead_id?: string
+          priority?: number
+          status?: 'pending' | 'processing' | 'completed' | 'failed'
+          scheduled_at?: string
+          attempts?: number
+          retry_chain_id?: string | null
+          excluded_agent_ids?: string[]
+          created_at?: string
         }
       }
       calls: {

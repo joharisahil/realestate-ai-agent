@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { BarChart3, Bell, Building2, CalendarCheck, ClipboardCheck, LayoutDashboard, Settings, Users, X } from 'lucide-react'
+import { BarChart3, Bell, Building2, CalendarCheck, ClipboardCheck, LayoutDashboard, Settings, Users, X, ConciergeBell } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const NAV_ITEMS = [
@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { href: '/leads', label: 'Leads', icon: Users },
   { href: '/properties', label: 'Properties', icon: Building2 },
   { href: '/followups', label: 'Follow-ups', icon: CalendarCheck },
+  { href: '/reception', label: 'Reception', icon: ConciergeBell },
   { href: '/attendance', label: 'Attendance', icon: ClipboardCheck },
   { href: '/reports', label: 'Reports', icon: BarChart3 },
   { href: '/team', label: 'Team', icon: Users },

@@ -24,6 +24,8 @@ export type MatchedProperty = {
   created_at: string
   match_score: number
   match_reason: string
+  was_sent?: boolean
+  sent_at?: string | null
 }
 
 /** Find available properties in the given organization that fit the lead's AI requirements. */

@@ -184,3 +184,59 @@ export async function sendWhatsAppMessage(
 ): Promise<WhatsAppSendResult> {
   return sendWhatsAppTextMessage(leadPhone, message, customerServiceWindowOpen)
 }
+
+/** Sends the approved after-hours queue template configured in Meta Business Manager. */
+export async function sendAfterHoursCallQueueTemplate(
+  leadPhone: string,
+  leadName: string,
+  callTime: string
+): Promise<WhatsAppSendResult> {
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID
+  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN
+  const templateName = process.env.WHATSAPP_AFTER_HOURS_TEMPLATE_NAME
+  if (!phoneNumberId || !accessToken) return { success: false, error: 'WhatsApp Business Cloud API is not configured.' }
+  if (!templateName) return { success: false, error: 'WHATSAPP_AFTER_HOURS_TEMPLATE_NAME is not configured.' }
+
+  const recipient = leadPhone.replace(/\D/g, '')
+  if (recipient.length < 8 || recipient.length > 15) {
+    return { success: false, error: 'The lead phone number is invalid. Use an international number with country code.' }
+  }
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 15_000)
+  try {
+    const response = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(phoneNumberId)}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: recipient,
+        type: 'template',
+        template: {
+          name: templateName,
+          language: { code: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en' },
+          components: [{
+            type: 'body',
+            parameters: [
+              { type: 'text', text: leadName.slice(0, 100) },
+              { type: 'text', text: callTime },
+            ],
+          }],
+        },
+      }),
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok) return { success: false, error: metaErrorMessage(result, response.status) }
+    const messageId = result?.messages?.[0]?.id
+    return { success: true, messageId: typeof messageId === 'string' ? messageId : null }
+  } catch (error) {
+    if (controller.signal.aborted) return { success: false, error: 'WhatsApp request timed out. Please try again.' }
+    console.error('After-hours WhatsApp template request failed:', error)
+    return { success: false, error: 'Could not reach WhatsApp. Please try again.' }
+  } finally {
+    clearTimeout(timeout)
+  }
+}

@@ -6,7 +6,7 @@ import LeadKpiCards from '@/components/leads/lead-kpi-cards'
 import LeadToolbar from '@/components/leads/lead-toolbar'
 import LeadsDataTable from '@/components/leads/leads-data-table'
 import LeadPagination from '@/components/leads/lead-pagination'
-import { getPaginatedLeads, type PaginatedLeadFilters } from '@/modules/leads/queries'
+import { getPaginatedLeads, getPendingCallQueueCount, type PaginatedLeadFilters } from '@/modules/leads/queries'
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -57,7 +57,10 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
     limit: Math.min(100, readPageNumber(firstValue(rawParams.limit), 50)),
   }
 
-  const { leads, totalCount, stats } = await getPaginatedLeads(filters)
+  const [{ leads, totalCount, stats }, pendingCallCount] = await Promise.all([
+    getPaginatedLeads(filters),
+    getPendingCallQueueCount(),
+  ])
   const view = firstValue(rawParams.view) === 'kanban' ? 'kanban' : 'table'
 
   return (
@@ -74,6 +77,11 @@ export default async function LeadsPage({ searchParams }: LeadsPageProps) {
           <Plus className="h-4 w-4" />
           Add Lead
         </Link>
+      </div>
+
+      <div className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+        <span className="h-2 w-2 rounded-full bg-blue-600" />
+        <span>Call Queue:</span><strong>{pendingCallCount} Pending</strong>
       </div>
 
       <LeadKpiCards stats={stats} />

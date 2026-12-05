@@ -3,16 +3,17 @@
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Bell, ChevronDown, Check, UserPlus, PhoneOff, Calendar, Activity, Info, Inbox, Menu } from 'lucide-react'
-import { getInitials } from '@/lib/utils'
+import { Bell, Check, UserPlus, PhoneOff, Calendar, Activity, Info, Inbox, Menu } from 'lucide-react'
 import { useRealtimeNotifications } from '@/hooks/use-realtime-notifications'
 import { markNotificationReadAction, markAllNotificationsReadAction } from '@/modules/notifications/actions'
 import { formatDistanceToNow } from 'date-fns'
 import { AnimatePresence, motion } from 'framer-motion'
+import UserNav from '@/components/layout/user-nav'
 
 interface AppHeaderProps {
   userId: string
   userName: string
+  userEmail: string
   orgName: string
   avatarUrl: string | null
   onMenuClick: () => void
@@ -48,7 +49,7 @@ const getNotificationBg = (type: string) => {
   }
 }
 
-export default function AppHeader({ userId, userName, orgName, avatarUrl, onMenuClick }: AppHeaderProps) {
+export default function AppHeader({ userId, userName, userEmail, orgName, avatarUrl, onMenuClick }: AppHeaderProps) {
   const [isOpen, setIsOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const router = useRouter()
@@ -221,18 +222,7 @@ export default function AppHeader({ userId, userName, orgName, avatarUrl, onMenu
           </AnimatePresence>
         </div>
 
-        {/* User avatar */}
-        <Link href="/settings" className="flex items-center gap-2 group">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-600">
-            {avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={avatarUrl} alt={userName} className="w-full h-full object-cover" />
-            ) : (
-              <span className="text-white text-xs font-bold">{getInitials(userName)}</span>
-            )}
-          </div>
-          <ChevronDown className="hidden h-3.5 w-3.5 text-slate-500 transition-colors group-hover:text-slate-700 sm:block" />
-        </Link>
+        <UserNav fullName={userName} email={userEmail} avatarUrl={avatarUrl} />
       </div>
     </header>
   )

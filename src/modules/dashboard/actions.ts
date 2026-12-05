@@ -62,6 +62,53 @@ export async function updateOrgSettingsAction(input: {
   return { success: true, data: undefined, message: 'Organization settings updated successfully!' }
 }
 
+export async function updateBusinessHoursAction(input: {
+  start: string
+  end: string
+  breakStart: string
+  breakEnd: string
+  timezone?: string
+}): Promise<ActionResult> {
+  const ctx = await getContext()
+  if (!ctx) return { success: false, error: 'Not authenticated' }
+  const { profile, supabase } = ctx
+  if (profile.role !== 'admin') return { success: false, error: 'Only organization admins can update business hours.' }
+
+  const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+  const startMinute = Number(input.start?.slice(0, 2)) * 60 + Number(input.start?.slice(3))
+  const endMinute = Number(input.end?.slice(0, 2)) * 60 + Number(input.end?.slice(3))
+  const breakStartMinute = Number(input.breakStart?.slice(0, 2)) * 60 + Number(input.breakStart?.slice(3))
+  const breakEndMinute = Number(input.breakEnd?.slice(0, 2)) * 60 + Number(input.breakEnd?.slice(3))
+  const timezone = input.timezone?.trim() || 'Asia/Kolkata'
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }) } catch {
+    return { success: false, error: 'Enter a valid timezone.' }
+  }
+  if (!validTime(input.start) || !validTime(input.end) || !validTime(input.breakStart) || !validTime(input.breakEnd)
+    || startMinute >= endMinute || breakStartMinute >= breakEndMinute
+    || breakStartMinute < startMinute || breakEndMinute > endMinute) {
+    return { success: false, error: 'Choose valid business hours and a break fully inside them.' }
+  }
+
+  const { data: org, error: readError } = await supabase.from('organizations')
+    .select('settings').eq('id', profile.organization_id).maybeSingle() as {
+      data: { settings: Record<string, any> | null } | null; error: { message: string } | null
+    }
+  if (readError) return { success: false, error: readError.message }
+  const settings = org?.settings || {}
+  const updatedSettings = {
+    ...settings,
+    business_hours: { start: input.start, end: input.end, timezone },
+    breaks: [{ start: input.breakStart, end: input.breakEnd, label: 'Lunch' }],
+    after_hours_action: settings.after_hours_action || 'text_and_queue',
+  }
+  const { error } = await supabase.from('organizations')
+    .update({ settings: updatedSettings } as never).eq('id', profile.organization_id)
+  if (error) return { success: false, error: error.message }
+  revalidatePath('/settings')
+  revalidatePath('/settings/general')
+  return { success: true, data: undefined, message: 'Business hours saved.' }
+}
+
 export async function toggleAgentAvailabilityAction(
   isAvailable: boolean
 ): Promise<ActionResult<{ is_available: boolean }>> {

@@ -12,6 +12,7 @@ export default function MatchingPropertiesSelector({ leadId, properties }: { lea
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null)
+  const selectedWereSent = selected.length > 0 && selected.every(id => properties.some(property => property.id === id && property.was_sent))
 
   async function sendSelected() {
     if (!selected.length || busy) return
@@ -33,7 +34,7 @@ export default function MatchingPropertiesSelector({ leadId, properties }: { lea
     }
   }
 
-  if (!properties.length) return <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">No matching properties found or AI requirements are missing.</p>
+  if (!properties.length) return <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">No matching properties found.</p>
 
   return (
     <div>
@@ -49,6 +50,7 @@ export default function MatchingPropertiesSelector({ leadId, properties }: { lea
                     <h3 className="truncate text-sm font-semibold text-slate-900">{property.title}</h3>
                     <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">{property.match_score}% match</span>
                   </div>
+                  {property.was_sent && <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700"><Check className="h-3.5 w-3.5" />Sent on {property.sent_at ? new Date(property.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'date unavailable'}</p>}
                   <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><MapPin className="h-3.5 w-3.5 shrink-0" />{property.location}</p>
                   <p className="mt-3 text-base font-semibold text-slate-900">{formatCurrency(property.price)}</p>
                   <p className="mt-1 text-xs leading-5 text-slate-500">{property.match_reason}</p>
@@ -62,7 +64,7 @@ export default function MatchingPropertiesSelector({ leadId, properties }: { lea
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button type="button" disabled={!selected.length || busy} onClick={sendSelected} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
           {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          {busy ? 'Sending…' : `Send ${selected.length || ''} via WhatsApp`}
+          {busy ? 'Sending…' : `${selectedWereSent ? 'Resend' : 'Send'} ${selected.length || ''} via WhatsApp`}
         </button>
         {feedback && <p role="status" className={`text-sm ${feedback.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{feedback.message}</p>}
       </div>

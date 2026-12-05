@@ -1,0 +1,126 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { getLeadRoutingPropertyId, getNextAutoCallAgent } from '@/services/auto-call-routing.service'
+import { CallService } from '@/services/call.service'
+import { dequeueNext, getOrganizationCallSettings, isWithinBusinessHours } from '@/services/queue.service'
+
+export const maxDuration = 60
+
+export async function GET(request: NextRequest) {
+  const secret = process.env.CRON_SECRET
+  if (!secret) return NextResponse.json({ error: 'Cron processing is not configured.' }, { status: 503 })
+  if (request.headers.get('authorization') !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 })
+  }
+
+  const admin = createAdminClient()
+  try {
+    const now = new Date()
+    const { data: dueItems, error: queueError } = await admin.from('call_queue')
+      .select('organization_id')
+      .eq('status', 'pending').lte('scheduled_at', now.toISOString())
+      .order('priority', { ascending: false }).order('scheduled_at', { ascending: true }).limit(200) as {
+        data: Array<{ organization_id: string }> | null; error: { message: string } | null
+      }
+    if (queueError) throw queueError
+
+    const organizationIds = Array.from(new Set((dueItems || []).map((item) => item.organization_id)))
+    console.log('[process-call-queue] Organizations with due pending items:', organizationIds)
+    let started = 0
+    let deferred = 0
+    let failed = 0
+
+    for (const organizationId of organizationIds) {
+      const settings = await getOrganizationCallSettings(organizationId)
+      const withinBusinessHours = isWithinBusinessHours(new Date(), settings)
+      console.log('[process-call-queue] Business-hours check:', {
+        organizationId,
+        isWithinBusinessHours: withinBusinessHours,
+        settings,
+      })
+      if (!withinBusinessHours) continue
+
+      const { data: activeCalls, error: activeCallError } = await admin.from('calls')
+        .select('agent_id').eq('organization_id', organizationId)
+        .in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+        .not('agent_id', 'is', null) as {
+          data: Array<{ agent_id: string | null }> | null; error: { message: string } | null
+        }
+      if (activeCallError) throw activeCallError
+      const busyAgentIds = Array.from(new Set((activeCalls || []).map((call) => call.agent_id).filter((id): id is string => Boolean(id))))
+      console.log('[process-call-queue] Busy agent IDs before initial availability check:', {
+        organizationId,
+        busyAgentIds,
+      })
+      const availableAgent = await getNextAutoCallAgent(organizationId, null, busyAgentIds)
+      console.log('[process-call-queue] Initial available agent:', availableAgent || 'No agent found')
+      if (!availableAgent) continue
+
+      const item = await dequeueNext(organizationId)
+      console.log('[process-call-queue] Dequeued item:', item || 'No item found')
+      if (!item) continue
+      const { data: lead, error: leadError } = await admin.from('leads')
+        .select('id, organization_id, interested_in, metadata')
+        .eq('id', item.lead_id).eq('organization_id', organizationId).maybeSingle() as {
+          data: { id: string; organization_id: string; interested_in: string | null; metadata: unknown } | null
+          error: { message: string } | null
+        }
+      if (leadError || !lead) {
+        await admin.from('call_queue').update({ status: 'failed' } as never).eq('id', item.id)
+        failed++
+        continue
+      }
+
+      const propertyId = await getLeadRoutingPropertyId(organizationId, lead.interested_in, lead.metadata)
+      const excludedAgentIds = Array.from(new Set([...busyAgentIds, ...(item.excluded_agent_ids || [])]))
+      const agent = await getNextAutoCallAgent(organizationId, propertyId, excludedAgentIds)
+      if (!agent) {
+        const untriedGlobalAgent = await getNextAutoCallAgent(organizationId, null, excludedAgentIds)
+        if (item.attempts > 1 && !untriedGlobalAgent) {
+          await admin.from('call_queue').update({ status: 'failed' } as never).eq('id', item.id).eq('status', 'processing')
+          await admin.from('lead_activities').insert({
+            lead_id: lead.id,
+            organization_id: organizationId,
+            performed_by: null,
+            type: 'call',
+            title: 'Call Failed: No untried available agent remains in the routing order.',
+            body: 'The call queue exhausted the available agents for this retry chain.',
+            metadata: { queue_id: item.id, retry_chain_id: item.retry_chain_id, excluded_agent_ids: item.excluded_agent_ids },
+          } as never)
+          failed++
+          continue
+        }
+        await admin.from('call_queue').update({
+          status: 'pending',
+          attempts: Math.max(0, item.attempts - 1),
+          scheduled_at: new Date(Date.now() + 60_000).toISOString(),
+        } as never).eq('id', item.id).eq('status', 'processing')
+        deferred++
+        continue
+      }
+
+      const callStarted = await CallService.triggerAgentCallForAgent(lead.id, agent.id, {
+        isPriority: item.priority === 1,
+        callAttempt: Math.max(0, item.attempts - 1),
+        retryChainId: item.retry_chain_id,
+        excludedAgentIds: item.excluded_agent_ids || [],
+      })
+      if (callStarted) {
+        await admin.from('call_queue').update({ status: 'completed' } as never).eq('id', item.id).eq('status', 'processing')
+        started++
+      } else {
+        await admin.from('call_queue').update({ status: 'failed' } as never).eq('id', item.id).eq('status', 'processing')
+        failed++
+      }
+    }
+
+    return NextResponse.json({ success: true, checkedOrganizations: organizationIds.length, started, deferred, failed })
+  } catch (error) {
+    console.error('Call queue dispatcher failed:', error)
+    return NextResponse.json({ error: 'Could not process call queue.' }, { status: 500 })
+  }
+}
+
+export async function POST(request: NextRequest) {
+  return GET(request)
+}

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autoAssignAgent } from '@/modules/leads/actions'
 import { PhoneParserService } from '@/services/phone-parser.service'
-import { CallService } from '@/services/call.service'
+import { enqueueLead } from '@/services/queue.service'
 import { NotificationService } from '@/services/notification.service'
 
 // ─── GET HANDLER: INSTAGRAM WEBHOOK VERIFICATION ────────────────────────────
@@ -178,10 +178,11 @@ export async function POST(request: NextRequest) {
             continue
           }
 
-          // Trigger instant outbound agent-prospect call bridge in the background
-          CallService.triggerAgentCall(newLead.id).catch((err) =>
-            console.error('Failed to trigger instant agent call bridge from Instagram DM:', err)
-          )
+          try {
+            await enqueueLead(newLead.id, false, orgId)
+          } catch (queueError) {
+            console.error('Instagram lead was saved but could not be queued for an Ainvox call:', queueError)
+          }
 
           // Trigger realtime notification to the assigned agent
           if (assignedAgentId) {

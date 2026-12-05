@@ -8,7 +8,12 @@ import type { ActionResult, Profile } from '@/types'
 // ─────────────────────────────────────────────────────────────────────────────
 // FETCH ALL MEMBERS
 // ─────────────────────────────────────────────────────────────────────────────
-export async function getOrgMembersAction(): Promise<ActionResult<Profile[]>> {
+export interface TeamMember extends Profile {
+  assigned_role_key: string | null
+  assigned_role_name: string | null
+}
+
+export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>> {
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -34,7 +39,17 @@ export async function getOrgMembersAction(): Promise<ActionResult<Profile[]>> {
       return { success: false, error: error.message || 'Failed to fetch team members' }
     }
 
-    return { success: true, data: members || [] }
+    const roleIds = Array.from(new Set((members || []).map((member) => member.role_id).filter((id): id is string => Boolean(id))))
+    const { data: roles } = roleIds.length
+      ? await supabase.from('roles').select('id, role_key, name').in('id', roleIds) as { data: Array<{ id: string; role_key: string; name: string }> | null }
+      : { data: [] as Array<{ id: string; role_key: string; name: string }> }
+    const roleById = new Map((roles || []).map((role) => [role.id, role]))
+
+    return { success: true, data: (members || []).map((member) => ({
+      ...member,
+      assigned_role_key: member.role_id ? roleById.get(member.role_id)?.role_key || null : null,
+      assigned_role_name: member.role_id ? roleById.get(member.role_id)?.name || null : null,
+    })) }
   } catch (err: any) {
     console.error('Fatal error getOrgMembersAction:', err)
     return { success: false, error: err.message || 'An unexpected error occurred' }
@@ -101,20 +116,26 @@ export async function updateMemberRoleAction(
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    // Only admins can promote/change roles
+    // Only users with Manage Users permission can change assigned roles.
     const { data: currentUserProfile } = await supabase
       .from('profiles')
-      .select('organization_id, role')
+      .select('organization_id, role, role_id')
       .eq('id', user.id)
-      .single() as { data: { organization_id: string; role: string } | null }
+      .single() as { data: { organization_id: string; role: string; role_id: string | null } | null }
 
-    if (!currentUserProfile || currentUserProfile.role !== 'admin') {
-      return { success: false, error: 'Only administrative accounts can modify team roles.' }
-    }
+    const { data: currentRole } = currentUserProfile
+      && currentUserProfile.role_id
+      ? await supabase.from('roles').select('permissions').eq('id', currentUserProfile.role_id).single() as { data: { permissions: Record<string, boolean> } | null }
+      : { data: null }
+    if (!currentUserProfile || (currentUserProfile.role !== 'admin' && currentUserProfile.role !== 'sales_manager' && !currentRole?.permissions?.can_manage_users)) return { success: false, error: 'Manage Users permission is required to modify team roles.' }
 
-    const { error } = await supabase
+    const { data: assignedRole } = await supabase.from('roles').select('id')
+      .eq('organization_id', currentUserProfile.organization_id).eq('role_key', role).single()
+    if (!assignedRole) return { success: false, error: 'The selected role is not available in this organization.' }
+
+    const { error } = await createAdminClient()
       .from('profiles')
-      .update({ role } as never)
+      .update({ role_id: assignedRole.id } as never)
       .eq('id', memberId)
       .eq('organization_id', currentUserProfile.organization_id)
 
@@ -138,7 +159,8 @@ export async function addTeamMemberAction(input: {
   full_name: string
   email: string
   phone: string
-  role: 'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager'
+  role_id?: string
+  role?: 'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager'
 }): Promise<ActionResult> {
   try {
     const supabase = await createClient()
@@ -148,15 +170,23 @@ export async function addTeamMemberAction(input: {
     // Authorize: Only admins and sales managers can invite/add team members
     const { data: currentUserProfile } = await supabase
       .from('profiles')
-      .select('organization_id, role')
+      .select('organization_id, role, role_id')
       .eq('id', user.id)
-      .single() as { data: { organization_id: string; role: string } | null }
+      .single() as { data: { organization_id: string; role: string; role_id: string | null } | null }
 
-    if (!currentUserProfile || !['admin', 'sales_manager'].includes(currentUserProfile.role)) {
+    const { data: currentRole } = currentUserProfile
+      && currentUserProfile.role_id
+      ? await supabase.from('roles').select('permissions').eq('id', currentUserProfile.role_id).single() as { data: { permissions: Record<string, boolean> } | null }
+      : { data: null }
+    if (!currentUserProfile || (!currentRole?.permissions?.can_manage_users && !['admin', 'sales_manager'].includes(currentUserProfile.role))) {
       return { success: false, error: 'Only managers or administrators can invite team members.' }
     }
 
     const adminClient = createAdminClient()
+    const { data: assignedRole } = input.role_id
+      ? await adminClient.from('roles').select('id, role_key').eq('id', input.role_id).eq('organization_id', currentUserProfile.organization_id).single()
+      : await adminClient.from('roles').select('id, role_key').eq('organization_id', currentUserProfile.organization_id).eq('role_key', input.role || 'sales_agent').single()
+    if (!assignedRole) return { success: false, error: 'Choose a valid role in your organization.' }
 
     // 1. Create auth account with generic temporary password
     const tempPassword = 'EstateFlowTempPassword123!'
@@ -176,6 +206,14 @@ export async function addTeamMemberAction(input: {
 
     const newUserId = authData.user.id
 
+    const { data: highestPriorityProfile } = await adminClient.from('profiles')
+      .select('routing_priority')
+      .eq('organization_id', currentUserProfile.organization_id)
+      .order('routing_priority', { ascending: false })
+      .limit(1)
+      .maybeSingle() as { data: { routing_priority: number } | null }
+    const routingPriority = (highestPriorityProfile?.routing_priority || 0) + 1
+
     // 2. Insert profile record
     const { error: profileError } = await adminClient
       .from('profiles')
@@ -185,7 +223,8 @@ export async function addTeamMemberAction(input: {
         full_name: input.full_name,
         email: input.email,
         phone: input.phone || null,
-        role: input.role,
+        role_id: assignedRole.id,
+        routing_priority: routingPriority,
         is_available: true,
         is_active: true
       } as never)
@@ -205,5 +244,82 @@ export async function addTeamMemberAction(input: {
   } catch (err: any) {
     console.error('Fatal error addTeamMemberAction:', err)
     return { success: false, error: err.message || 'An unexpected error occurred' }
+  }
+}
+
+
+async function getUserManagementContext() {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'Not authenticated' as const }
+
+  const { data: profile } = await supabase.from('profiles')
+    .select('id, organization_id, role_id, role').eq('id', user.id).single() as {
+      data: { id: string; organization_id: string; role_id: string | null; role: string } | null
+    }
+  if (!profile) return { error: 'User profile not found' as const }
+
+  const { data: role } = profile.role_id
+    ? await supabase.from('roles').select('role_key, permissions').eq('id', profile.role_id).single() as {
+        data: { role_key: string; permissions: Record<string, boolean> } | null
+      }
+    : { data: null }
+  const canManageUsers = profile.role === 'admin' || role?.role_key.toLowerCase() === 'admin' || role?.permissions?.can_manage_users === true
+  if (!canManageUsers) return { error: 'Manage Users permission is required.' as const }
+
+  return { supabase, profile, admin: createAdminClient() }
+}
+
+export async function updateManagedUserAction(
+  memberId: string,
+  roleId: string,
+  isActive: boolean
+): Promise<ActionResult> {
+  try {
+    const context = await getUserManagementContext()
+    if ('error' in context) return { success: false, error: context.error }
+    if (!memberId || !roleId || typeof isActive !== 'boolean') return { success: false, error: 'Invalid user update.' }
+
+    const { data: role } = await context.admin.from('roles').select('id')
+      .eq('id', roleId).eq('organization_id', context.profile.organization_id).maybeSingle()
+    if (!role) return { success: false, error: 'Select a role from your organization.' }
+
+    const { data: target } = await context.admin.from('profiles').select('id')
+      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle()
+    if (!target) return { success: false, error: 'User not found in your organization.' }
+
+    const { error } = await context.admin.from('profiles')
+      .update({ role_id: role.id, is_active: isActive } as never)
+      .eq('id', memberId).eq('organization_id', context.profile.organization_id)
+    if (error) return { success: false, error: error.message }
+
+    revalidatePath('/settings/users')
+    revalidatePath('/team')
+    return { success: true, data: undefined, message: 'User updated.' }
+  } catch (error) {
+    console.error('Failed to update managed user:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not update this user.' }
+  }
+}
+
+export async function deleteManagedUserAction(memberId: string): Promise<ActionResult> {
+  try {
+    const context = await getUserManagementContext()
+    if ('error' in context) return { success: false, error: context.error }
+    if (!memberId || memberId === context.profile.id) return { success: false, error: 'You cannot remove your own account here.' }
+
+    const { data: target } = await context.admin.from('profiles').select('id')
+      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle()
+    if (!target) return { success: false, error: 'User not found in your organization.' }
+
+    const { error } = await context.admin.auth.admin.deleteUser(memberId)
+    if (error) return { success: false, error: error.message }
+
+    revalidatePath('/settings/users')
+    revalidatePath('/team')
+    return { success: true, data: undefined, message: 'User removed.' }
+  } catch (error) {
+    console.error('Failed to delete managed user:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not remove this user.' }
   }
 }

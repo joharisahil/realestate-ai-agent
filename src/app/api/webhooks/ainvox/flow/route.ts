@@ -7,6 +7,7 @@ async function handleFlowRequest(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const type = searchParams.get('type')
   const leadId = searchParams.get('leadId')
+  const agentId = searchParams.get('agentId')
 
   if (type === 'end') return hangup()
   if (type === 'followup') {
@@ -67,11 +68,14 @@ async function handleFlowRequest(request: NextRequest) {
   const callStatusUrl = `${appUrl}/api/webhooks/ainvox/status`
 
   if (type === 'agent') {
-    if (!lead.assigned_to) return hangup()
+    const targetAgentId = agentId || lead.assigned_to
+    if (!targetAgentId) return hangup()
     const { data: agent } = await admin
       .from('profiles')
       .select('phone')
-      .eq('id', lead.assigned_to)
+      .eq('id', targetAgentId)
+      .eq('organization_id', lead.organization_id)
+      .eq('is_active', true)
       .maybeSingle() as { data: { phone: string | null } | null }
 
     if (!agent?.phone) return hangup()

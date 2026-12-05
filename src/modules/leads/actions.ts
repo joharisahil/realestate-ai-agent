@@ -3,8 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { CallService } from '@/services/call.service'
 import { NotificationService } from '@/services/notification.service'
+import { enqueueLead } from '@/services/queue.service'
 import {
   createLeadSchema,
   updateLeadStatusSchema,
@@ -608,6 +608,12 @@ export async function createLeadFromReferral(
       throw insertError ?? new Error('Could not create the referred lead.')
     }
 
+    try {
+      await enqueueLead(newLead.id, false, ctx.profile.organization_id)
+    } catch (queueError) {
+      console.error('Referral lead was created but could not be queued for an Ainvox call:', queueError)
+    }
+
     const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
       lead_id: originalLead.id,
       organization_id: ctx.profile.organization_id,
@@ -691,11 +697,13 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
 
   revalidatePath('/leads')
 
-  // Trigger instant outbound agent-prospect call bridge in the background
+  // Queue standard lead calls. Reception's explicit auto-call action remains a direct bypass.
   if (lead.id) {
-    CallService.triggerAgentCall(lead.id).catch((err) =>
-      console.error('Failed to trigger instant agent call bridge:', err)
-    )
+    try {
+      await enqueueLead(lead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+    } catch (queueError) {
+      console.error('Lead was created but could not be queued for an Ainvox call:', queueError)
+    }
 
     // Trigger realtime notification to the assigned agent
     if (assignedTo) {

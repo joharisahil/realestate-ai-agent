@@ -24,6 +24,7 @@ export const createLeadSchema = z.object({
     'site_visit_done', 'negotiation', 'converted', 'lost', 'junk',
   ]).default('new'),
   priority: z.enum(['low', 'medium', 'high', 'hot']).default('medium'),
+  priority_call: z.boolean().optional().default(false),
   interested_in: z.string().max(200).optional().or(z.literal('')),
   budget_min: z.coerce.number().min(0).optional(),
   budget_max: z.coerce.number().min(0).optional(),

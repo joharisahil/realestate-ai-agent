@@ -145,8 +145,7 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
       .select('id, property_id, message_id, status, created_at')
       .eq('lead_id', id)
       .eq('organization_id', lead.organization_id)
-      .order('created_at', { ascending: false })
-      .limit(30),
+      .order('created_at', { ascending: false }),
     supabase
       .from('properties')
       .select('id, title, location')
@@ -164,18 +163,44 @@ export default async function LeadDetailPage({ params }: LeadDetailPageProps) {
   const reviewRequirements = (latestCall?.requirements_override ?? analysis?.requirements ?? {}) as CallAnalysis['requirements']
   const displayAnalysis = analysis ? { ...analysis, requirements: reviewRequirements } : null
   const agent = lead.profiles
-  let matchingProperties: MatchedProperty[] = []
+  let currentMatches: MatchedProperty[] = []
   try {
-    matchingProperties = await findMatchingProperties(reviewRequirements, lead.organization_id)
+    currentMatches = await findMatchingProperties(reviewRequirements, lead.organization_id)
   } catch (error) {
     console.error('Unable to load matching properties for lead detail:', error)
   }
 
   const sharedPropertyIds = Array.from(new Set(propertyShares.map(share => share.property_id)))
   const { data: sharedProperties } = sharedPropertyIds.length
-    ? await supabase.from('properties').select('id, title, location, price').in('id', sharedPropertyIds) as { data: Array<{ id: string; title: string; location: string; price: number }> | null }
-    : { data: [] as Array<{ id: string; title: string; location: string; price: number }> }
+    ? await supabase.from('properties')
+      .select('id, title, location, address, type, price, bedrooms, bathrooms, furnishing, availability, amenities, description, created_at')
+      .eq('organization_id', lead.organization_id)
+      .in('id', sharedPropertyIds) as { data: Array<Omit<MatchedProperty, 'match_score' | 'match_reason' | 'was_sent' | 'sent_at'>> | null }
+    : { data: [] as Array<Omit<MatchedProperty, 'match_score' | 'match_reason' | 'was_sent' | 'sent_at'>> }
   const sharedPropertyById = new Map((sharedProperties ?? []).map(property => [property.id, property]))
+  const sentAtByPropertyId = new Map<string, string>()
+  for (const share of propertyShares) {
+    if (!sentAtByPropertyId.has(share.property_id)) sentAtByPropertyId.set(share.property_id, share.created_at)
+  }
+  const matchingPropertiesById = new Map<string, MatchedProperty>(
+    currentMatches.map(property => [property.id, {
+      ...property,
+      was_sent: sentAtByPropertyId.has(property.id),
+      sent_at: sentAtByPropertyId.get(property.id) ?? null,
+    }])
+  )
+  for (const [propertyId, property] of sharedPropertyById) {
+    if (!matchingPropertiesById.has(propertyId)) {
+      matchingPropertiesById.set(propertyId, {
+        ...property,
+        match_score: 0,
+        match_reason: 'Previously shared with this lead.',
+        was_sent: true,
+        sent_at: sentAtByPropertyId.get(propertyId) ?? null,
+      })
+    }
+  }
+  const matchingProperties = Array.from(matchingPropertiesById.values())
 
   const score = analysis?.lead_score.score ?? null
   const scoreColor = analysis?.lead_score.category === 'Hot'

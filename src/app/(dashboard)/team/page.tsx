@@ -3,19 +3,17 @@
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import {
-  Users, UserCheck, Shield, Phone, Mail, Plus, Search,
-  RefreshCw, Check, X, ShieldAlert, ToggleLeft, ToggleRight, UserPlus
+  Users, UserCheck, Phone, Mail, Search,
+  RefreshCw, X, ToggleLeft, ToggleRight
 } from 'lucide-react'
 import {
   getOrgMembersAction,
   toggleAvailabilityAction,
-  updateMemberRoleAction,
-  addTeamMemberAction
+  type TeamMember
 } from '@/modules/team/actions'
-import type { Profile } from '@/types'
 
 export default function TeamPage() {
-  const [members, setMembers] = useState<Profile[]>([])
+  const [members, setMembers] = useState<TeamMember[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [currentUserId, setCurrentUserId] = useState<string | null>(null)
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null)
@@ -23,18 +21,6 @@ export default function TeamPage() {
   // Filtering
   const [search, setSearch] = useState<string>('')
   const [roleFilter, setRoleFilter] = useState<string>('all')
-
-  // Modals & States
-  const [showInviteModal, setShowInviteModal] = useState<boolean>(false)
-  const [inviteLoading, setInviteLoading] = useState<boolean>(false)
-  const [inviteError, setInviteError] = useState<string | null>(null)
-  const [inviteSuccessMsg, setInviteSuccessMsg] = useState<string | null>(null)
-
-  // Invite Form fields
-  const [newName, setNewName] = useState<string>('')
-  const [newEmail, setNewEmail] = useState<string>('')
-  const [newPhone, setNewPhone] = useState<string>('')
-  const [newRole, setNewRole] = useState<'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager'>('sales_agent')
 
   // Feedback notifications
   const [feedback, setFeedback] = useState<{ success: boolean; msg: string } | null>(null)
@@ -78,49 +64,9 @@ export default function TeamPage() {
     }
   }
 
-  // Handle Role Change Dropdown
-  const handleRoleChange = async (memberId: string, role: any) => {
-    const res = await updateMemberRoleAction(memberId, role)
-    if (res.success) {
-      setMembers(prev => prev.map(m => m.id === memberId ? { ...m, role } : m))
-      setFeedback({ success: true, msg: 'User role updated successfully!' })
-    } else {
-      setFeedback({ success: false, msg: res.error })
-    }
-  }
-
-  // Handle Invite Form Submission
-  const handleInviteSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setInviteLoading(true)
-    setInviteError(null)
-    setInviteSuccessMsg(null)
-
-    const res = await addTeamMemberAction({
-      full_name: newName,
-      email: newEmail,
-      phone: newPhone,
-      role: newRole
-    })
-
-    if (res.success) {
-      setInviteSuccessMsg(res.message || 'Invited successfully!')
-      // Clear inputs
-      setNewName('')
-      setNewEmail('')
-      setNewPhone('')
-      setNewRole('sales_agent')
-      // Refresh local data list
-      const teamRes = await getOrgMembersAction()
-      if (teamRes.success) setMembers(teamRes.data)
-    } else {
-      setInviteError(res.error)
-    }
-    setInviteLoading(false)
-  }
-
   // Role Formatter Labels & Colors
   const formatRole = (role: string) => {
+    const normalizedRole = role.toLowerCase().trim().replace(/\s+/g, '_')
     const map: Record<string, { label: string; style: string }> = {
       admin: { label: 'Admin / Owner', style: 'bg-rose-100 border-rose-200 text-rose-700' },
       sales_manager: { label: 'Sales Manager', style: 'bg-violet-100 border-violet-200 text-violet-700' },
@@ -128,7 +74,8 @@ export default function TeamPage() {
       field_executive: { label: 'Field Representative', style: 'bg-cyan-100 border-cyan-200 text-cyan-700' },
       social_media_manager: { label: 'Social Media Expert', style: 'bg-amber-100 border-amber-200 text-amber-700' }
     }
-    return map[role] || { label: role, style: 'bg-slate-100 border-slate-200 text-slate-700' }
+    const label = role.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+    return map[normalizedRole] || { label, style: 'bg-slate-100 border-slate-200 text-slate-700' }
   }
 
   // Filters members list
@@ -136,7 +83,8 @@ export default function TeamPage() {
     const matchesSearch = member.full_name.toLowerCase().includes(search.toLowerCase()) ||
                           member.email.toLowerCase().includes(search.toLowerCase()) ||
                           (member.phone && member.phone.includes(search))
-    const matchesRole = roleFilter === 'all' || member.role === roleFilter
+    const normalizedRole = (member.assigned_role_key || member.role).toLowerCase().trim().replace(/\s+/g, '_')
+    const matchesRole = roleFilter === 'all' || normalizedRole === roleFilter
     return matchesSearch && matchesRole
   })
 
@@ -155,22 +103,9 @@ export default function TeamPage() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Team Registry</h1>
-          <p className="text-slate-500 text-sm mt-0.5">Manage agents, access controls, and routing parameters</p>
+          <p className="text-slate-500 text-sm mt-0.5">View team members, call availability, and routing status</p>
         </div>
 
-        {['admin', 'sales_manager'].includes(currentUserRole || '') && (
-          <button
-            onClick={() => {
-              setInviteError(null)
-              setInviteSuccessMsg(null)
-              setShowInviteModal(true)
-            }}
-            className="gradient-brand px-4 py-2.5 rounded-xl font-bold text-xs text-white shadow shadow-rose-500/25 flex items-center gap-1.5 hover:scale-102 active:scale-98 transition-all shrink-0 w-full sm:w-auto justify-center"
-          >
-            <UserPlus className="w-4 h-4" />
-            Add Team Member
-          </button>
-        )}
       </div>
 
       {/* ── Metrics Stat Cards ────────────────────────────────── */}
@@ -258,7 +193,9 @@ export default function TeamPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredMembers.map((member) => {
-            const roleDetails = formatRole(member.role)
+            const routingRoleKey = member.role.toLowerCase().trim().replace(/[\s-]+/g, '_')
+            const isRoutableAgent = ['sales_agent', 'sales_manager', 'admin', 'field_executive'].includes(routingRoleKey)
+            const roleDetails = formatRole(member.assigned_role_name || member.assigned_role_key || member.role)
             const isEditingSelf = currentUserId === member.id
             const canEdit = isEditingSelf || ['admin', 'sales_manager'].includes(currentUserRole || '')
 
@@ -292,6 +229,9 @@ export default function TeamPage() {
                       <span className={`status-badge shrink-0 px-2 py-0.5 border text-[10px] rounded-lg ${roleDetails.style}`}>
                         {roleDetails.label}
                       </span>
+                      {isRoutableAgent && <span className="ml-1.5 shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                        Priority #{member.routing_priority || 1}
+                      </span>}
                     </div>
                   </div>
                 </div>
@@ -340,20 +280,6 @@ export default function TeamPage() {
                       </div>
                     </div>
 
-                    {/* Role upgrade option (Admin only) */}
-                    {currentUserRole === 'admin' && !isEditingSelf && (
-                      <select
-                        value={member.role}
-                        onChange={(e) => handleRoleChange(member.id, e.target.value as any)}
-                        className="bg-zinc-950 border border-zinc-850 rounded-lg py-1 px-2 text-[10px] font-semibold text-slate-500 focus:outline-none"
-                      >
-                        <option value="admin">Owner / Admin</option>
-                        <option value="sales_manager">Sales Manager</option>
-                        <option value="sales_agent">Sales Agent</option>
-                        <option value="field_executive">Field Rep</option>
-                        <option value="social_media_manager">Social Specialist</option>
-                      </select>
-                    )}
                   </div>
                 </div>
 
@@ -362,119 +288,6 @@ export default function TeamPage() {
           })}
         </div>
       )}
-
-      {/* ── Invite / Create Member Modal Overlay ───────────────── */}
-      {showInviteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            onClick={() => setShowInviteModal(false)}
-          />
-          
-          <div className="glass-card max-w-md w-full rounded-2xl p-6 sm:p-7 border border-zinc-800/80 shadow-2xl relative z-10 space-y-5">
-            <div className="flex justify-between items-center">
-              <h2 className="text-base font-bold text-slate-900">Create Team Member</h2>
-              <button
-                onClick={() => setShowInviteModal(false)}
-                className="w-7 h-7 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center text-slate-500 hover:text-slate-900"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {inviteError && (
-              <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-xs flex gap-2 font-semibold">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>{inviteError}</span>
-              </div>
-            )}
-
-            {inviteSuccessMsg && (
-              <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-400 text-xs space-y-1">
-                <p className="font-bold flex items-center gap-1.5">
-                  <Check className="w-4 h-4" /> User Registered Successfully!
-                </p>
-                <p className="text-[10px] text-slate-500 select-all font-mono break-all leading-normal bg-zinc-950 p-2 rounded mt-1 border border-zinc-900">
-                  {inviteSuccessMsg}
-                </p>
-              </div>
-            )}
-
-            <form onSubmit={handleInviteSubmit} className="space-y-4">
-              {/* Full Name */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Priyesh Varma"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  className="input-field"
-                />
-              </div>
-
-              {/* Email */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Email Address</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="e.g. agent@estateflow.in"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  className="input-field"
-                />
-              </div>
-
-              {/* Phone */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Phone number (with Country Code)</label>
-                <input
-                  type="tel"
-                  required
-                  placeholder="e.g. +919876543210"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  className="input-field"
-                />
-              </div>
-
-              {/* Role */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Assigned Role</label>
-                <select
-                  value={newRole}
-                  onChange={(e: any) => setNewRole(e.target.value)}
-                  className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-500 w-full"
-                >
-                  <option value="sales_agent">Sales Agent</option>
-                  <option value="sales_manager">Sales Manager</option>
-                  <option value="field_executive">Field Representative</option>
-                  <option value="social_media_manager">Social Media Manager</option>
-                  <option value="admin">Owner / Administrator</option>
-                </select>
-              </div>
-
-              {/* Submit btn */}
-              <button
-                type="submit"
-                disabled={inviteLoading}
-                className="w-full py-3.5 rounded-xl font-bold text-sm gradient-brand text-white shadow hover:opacity-95 active:scale-98 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                {inviteLoading ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Plus className="w-4 h-4" />
-                )}
-                Confirm and Create User
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
     </div>
   )
 }
