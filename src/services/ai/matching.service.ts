@@ -29,7 +29,7 @@ export type MatchedProperty = {
   view_count?: number
 }
 
-/** Find available properties in the given organization that fit the lead's AI requirements. */
+/** Rank available properties in the organization against the lead's AI requirements. */
 export async function findMatchingProperties(
   requirements: PropertyRequirements | null | undefined,
   organizationId: string
@@ -56,16 +56,10 @@ export async function findMatchingProperties(
     .eq('organization_id', organizationId)
     .eq('availability', 'available')
 
-  if (budgetMin !== null) query = query.gte('price', budgetMin * 0.9)
-  if (budgetMax !== null) query = query.lte('price', budgetMax * 1.1)
-  if (requiredBedrooms !== null) query = query.eq('bedrooms', requiredBedrooms)
-  if (location) query = query.ilike('location', `%${location}%`)
-  if (propertyType) query = query.ilike('type', propertyType)
-
   const hasCriteria = budgetMin !== null || budgetMax !== null || requiredBedrooms !== null || Boolean(location) || Boolean(propertyType)
-  const { data, error } = await query
-    .order('created_at', { ascending: false })
-    .limit(hasCriteria ? 100 : 3) as { data: Array<Omit<MatchedProperty, 'match_score' | 'match_reason'>> | null; error: unknown }
+  query = query.order('created_at', { ascending: false })
+  if (!hasCriteria) query = query.limit(10)
+  const { data, error } = await query as { data: Array<Omit<MatchedProperty, 'match_score' | 'match_reason'>> | null; error: unknown }
 
   if (error) throw error
 
