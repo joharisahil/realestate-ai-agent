@@ -4,6 +4,7 @@ export interface WhatsAppPropertyShare {
   location: string
   description: string | null
   imageUrl?: string | null
+  propertyUrl?: string | null
   leadName: string
   agentName: string
   customerServiceWindowOpen: boolean
@@ -20,7 +21,7 @@ function buildMessage(property: WhatsAppPropertyShare) {
     maximumFractionDigits: 0,
   }).format(property.price)
   const description = property.description?.trim()
-  const body = `Hi ${property.leadName}, here is the property you requested: ${property.title}. Price: ${formattedPrice}. Location: ${property.location}.${description ? ` ${description}` : ''}`
+  const body = `Hi ${property.leadName}, here is the property you requested: ${property.title}. Price: ${formattedPrice}. Location: ${property.location}.${property.propertyUrl ? `\n\nView property: ${property.propertyUrl}` : ''}${description ? `\n\n${description}` : ''}`
   const footer = `Shared by ${property.agentName}, EstateFlow`
   return `${body}\n\n${footer}`.slice(0, property.imageUrl ? 1024 : 4096)
 }

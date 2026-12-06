@@ -37,13 +37,28 @@ export const DEFAULT_CALL_SETTINGS: OrganizationCallSettings = {
 interface ZonedParts { year: number; month: number; day: number; hour: number; minute: number }
 
 function getZonedParts(date: Date, timezone: string): ZonedParts {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date)
-  const value = (key: string) => Number(parts.find((part) => part.type === key)?.value)
-  return { year: value('year'), month: value('month'), day: value('day'), hour: value('hour'), minute: value('minute') }
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(date)
+    const value = (key: string) => Number(parts.find((part) => part.type === key)?.value)
+    const result = { year: value('year'), month: value('month'), day: value('day'), hour: value('hour'), minute: value('minute') }
+    if (Object.values(result).every(Number.isFinite)) return { ...result, hour: result.hour % 24 }
+    console.warn('[queue.service] Invalid zoned date parts; falling back to server-local time.', { timezone, result })
+  } catch (error) {
+    console.warn('[queue.service] Could not format zoned date; falling back to server-local time.', { timezone, error })
+  }
+
+  const fallbackDate = Number.isFinite(date.getTime()) ? date : new Date()
+  return {
+    year: fallbackDate.getFullYear(),
+    month: fallbackDate.getMonth() + 1,
+    day: fallbackDate.getDate(),
+    hour: fallbackDate.getHours(),
+    minute: fallbackDate.getMinutes(),
+  }
 }
 
 function localTimeToUtc(dateParts: Pick<ZonedParts, 'year' | 'month' | 'day'>, time: string, timezone: string) {
@@ -99,12 +114,19 @@ export function isWithinBusinessHours(date: Date, inputSettings?: Partial<Organi
   const { business_hours: hours, breaks } = settings
   const local = getZonedParts(date, hours.timezone)
   const nowMinute = local.hour * 60 + local.minute
+  console.log('Checking hours:', {
+    nowMinute,
+    startMinute: minuteOfDay(hours.start),
+    endMinute: minuteOfDay(hours.end),
+  })
+  if (hours.start === '00:00' && hours.end === '23:59') return true
   if (nowMinute < minuteOfDay(hours.start) || nowMinute >= minuteOfDay(hours.end)) return false
   return !breaks.some((item) => nowMinute >= minuteOfDay(item.start) && nowMinute < minuteOfDay(item.end))
 }
 
 export function isOutsideBusinessHours(date: Date, inputSettings?: Partial<OrganizationCallSettings> | null): boolean {
   const settings = validateSettings(inputSettings)
+  if (settings.business_hours.start === '00:00' && settings.business_hours.end === '23:59') return false
   const local = getZonedParts(date, settings.business_hours.timezone)
   const nowMinute = local.hour * 60 + local.minute
   return nowMinute < minuteOfDay(settings.business_hours.start) || nowMinute >= minuteOfDay(settings.business_hours.end)
@@ -154,6 +176,7 @@ export async function enqueueLead(
   const { scheduledAt, delayed } = getNextCallWindow(now, settings)
   const afterHours = isOutsideBusinessHours(now, settings)
   const priority = isPriority ? 1 : 0
+  console.log('[call_queue.enqueueLead] Enqueue request:', { leadId, organizationId, priority, isPriority })
 
   const { data: existing, error: existingError } = await admin.from('call_queue')
     .select('id, status, priority, scheduled_at').eq('lead_id', leadId)
@@ -164,7 +187,10 @@ export async function enqueueLead(
   if (existingError) throw existingError
   if (existing) {
     if (existing.status === 'pending' && priority > existing.priority) {
-      await admin.from('call_queue').update({ priority } as never).eq('id', existing.id).eq('status', 'pending')
+      const { error: priorityUpdateError } = await admin.from('call_queue').update({ priority } as never)
+        .eq('id', existing.id).eq('status', 'pending')
+      if (priorityUpdateError) throw priorityUpdateError
+      console.log('[call_queue.enqueueLead] Promoted pending queue item:', { leadId, queueId: existing.id, priority })
     }
     return { id: existing.id, scheduledAt: existing.scheduled_at, delayed: new Date(existing.scheduled_at) > now, alreadyQueued: true }
   }
@@ -187,6 +213,7 @@ export async function enqueueLead(
     if (error?.code === '23505') return enqueueLead(leadId, isPriority, organizationId, options)
     throw error || new Error('Could not add the lead to the call queue.')
   }
+  console.log('[call_queue.enqueueLead] Queue item created:', { leadId, queueId: queued.id, priority, scheduledAt: queued.scheduled_at })
 
   if (afterHours && settings.after_hours_action === 'text_and_queue' && options.notifyAfterHours !== false) {
     const { data: lead } = await admin.from('leads').select('full_name, phone')
@@ -221,16 +248,15 @@ export async function dequeueNext(organizationId: string) {
       filters: { organization_id: organizationId, status: 'pending', scheduled_at_lte: now },
       order: [
         { column: 'priority', ascending: false },
-        { column: 'scheduled_at', ascending: true },
         { column: 'created_at', ascending: true },
       ],
       limit: 1,
-      query: `SELECT * FROM call_queue WHERE organization_id = '${organizationId}' AND status = 'pending' AND scheduled_at <= '${now}' ORDER BY priority DESC, scheduled_at ASC, created_at ASC LIMIT 1`,
+      query: `SELECT * FROM call_queue WHERE organization_id = '${organizationId}' AND status = 'pending' AND scheduled_at <= '${now}' ORDER BY priority DESC, created_at ASC LIMIT 1`,
     })
     const { data: next, error } = await admin.from('call_queue').select('*')
       .eq('organization_id', organizationId).eq('status', 'pending')
       .lte('scheduled_at', now)
-      .order('priority', { ascending: false }).order('scheduled_at', { ascending: true })
+      .order('priority', { ascending: false })
       .order('created_at', { ascending: true }).limit(1).maybeSingle()
     if (error) {
       console.error('[call_queue.dequeueNext] Selection query failed', { attempt: attempt + 1, error })
@@ -245,6 +271,12 @@ export async function dequeueNext(organizationId: string) {
       })
       return null
     }
+    console.log('[call_queue.dequeueNext] Selected queue item:', {
+      lead_id: next.lead_id,
+      priority: next.priority,
+      scheduled_at: next.scheduled_at,
+      created_at: next.created_at,
+    })
     console.log('[call_queue.dequeueNext] Candidate row selected', {
       id: next.id,
       organization_id: next.organization_id,

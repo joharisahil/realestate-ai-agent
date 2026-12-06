@@ -1,10 +1,13 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { randomUUID } from 'node:crypto'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { NotificationService } from '@/services/notification.service'
 import { enqueueLead } from '@/services/queue.service'
+import { CallService } from '@/services/call.service'
+import { getNextAutoCallAgent } from '@/services/auto-call-routing.service'
 import {
   createLeadSchema,
   updateLeadStatusSchema,
@@ -32,6 +35,16 @@ const approvalLeadStatusSchema = z.enum([
   'new', 'contacted', 'interested', 'site_visit_scheduled', 'site_visit_done',
   'negotiation', 'converted', 'lost', 'junk',
 ])
+
+function normalizePhoneForComparison(phone: string) {
+  return phone.replace(/\D/g, '')
+}
+
+function getPropertyMicrositeUrl(token: string) {
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '')
+  if (!baseUrl) throw new Error('NEXT_PUBLIC_APP_URL must be configured to create trackable property links.')
+  return `${baseUrl}/p/${token}`
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET CURRENT USER'S ORG + PROFILE
@@ -357,6 +370,9 @@ export async function sendPropertiesToLead(
       .order('created_at', { ascending: true }) as { data: Array<{ property_id: string; title: string; url: string }> | null; error: unknown }
     if (docsError) throw docsError
 
+    const trackingTokens = new Map(properties.map((property) => [property.id, randomUUID()]))
+    const propertyUrls = new Map(Array.from(trackingTokens, ([propertyId, token]) => [propertyId, getPropertyMicrositeUrl(token)]))
+
     const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
     const { data: recentActivities, error: activityLookupError } = await ctx.supabase.from('lead_activities')
       .select('metadata').eq('lead_id', lead.id).eq('type', 'whatsapp').gte('created_at', windowStart)
@@ -371,7 +387,7 @@ export async function sendPropertiesToLead(
     const formatter = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
     const listing = properties.map((property, index) => {
       const brochure = docs?.find(doc => doc.property_id === property.id)
-      return `${index + 1}. ${property.title}\nPrice: ${formatter.format(property.price)}\nLocation: ${property.location}${brochure?.url ? `\nBrochure: ${brochure.url}` : ''}`
+      return `${index + 1}. ${property.title}\nPrice: ${formatter.format(property.price)}\nLocation: ${property.location}\nView property: ${propertyUrls.get(property.id)}${brochure?.url ? `\nBrochure: ${brochure.url}` : ''}`
     }).join('\n\n')
     const message = `Hi ${lead.full_name}, here are the properties we selected for you:\n\n${listing}\n\nShared by ${agent?.full_name || 'your EstateFlow agent'}, EstateFlow`
     const result = await sendWhatsAppTextMessage(lead.phone, message, serviceWindowOpen)
@@ -382,6 +398,7 @@ export async function sendPropertiesToLead(
     const shareRows = properties.map(property => ({
       organization_id: ctx.profile.organization_id, lead_id: lead.id, property_id: property.id,
       sent_by: ctx.profile.id, message_id: result.messageId, status: 'sent', created_at: sentAt,
+      tracking_token: trackingTokens.get(property.id),
     }))
     const { data: savedShares, error: shareError } = await admin.from('property_shares')
       .insert(shareRows as never).select('id, property_id') as {
@@ -470,12 +487,16 @@ export async function sendPropertyToLead(
       .limit(1) as { data: Array<{ url: string }> | null; error: unknown }
     if (imageError) throw imageError
 
+    const trackingToken = randomUUID()
+    const propertyUrl = getPropertyMicrositeUrl(trackingToken)
+
     const result = await sendPropertyWhatsAppMessage(lead.phone, {
       title: property.title,
       price: property.price,
       location: property.location,
       description: property.description,
       imageUrl: images?.[0]?.url ?? null,
+      propertyUrl,
       leadName: lead.full_name,
       agentName: agent?.full_name || 'EstateFlow Agent',
       customerServiceWindowOpen,
@@ -493,6 +514,7 @@ export async function sendPropertyToLead(
         sent_by: ctx.profile.id,
         message_id: result.messageId,
         status: 'sent',
+        tracking_token: trackingToken,
       } as never)
       .select('id')
       .single() as { data: { id: string } | null; error: unknown }
@@ -528,6 +550,125 @@ export async function sendPropertyToLead(
       success: false,
       error: error instanceof Error ? error.message : 'Could not share the property on WhatsApp.',
     }
+  }
+}
+
+/** Public microsite action. The opaque share token is required to authorize the request. */
+export async function triggerPropertyCall(
+  leadId: string,
+  propertyId: string,
+  trackingToken: string
+): Promise<ActionResult<{ queued: boolean }>> {
+  const parsed = z.object({
+    leadId: z.string().uuid(),
+    propertyId: z.string().uuid(),
+    trackingToken: z.string().uuid(),
+  }).safeParse({ leadId, propertyId, trackingToken })
+  if (!parsed.success) return { success: false, error: 'This property link is invalid.' }
+
+  try {
+    const admin = createAdminClient()
+    const { data: share, error: shareError } = await admin.from('property_shares')
+      .select('organization_id, lead_id, property_id')
+      .eq('tracking_token', parsed.data.trackingToken)
+      .eq('lead_id', parsed.data.leadId)
+      .eq('property_id', parsed.data.propertyId)
+      .maybeSingle() as { data: { organization_id: string; lead_id: string; property_id: string } | null; error: unknown }
+    if (shareError) throw shareError
+    if (!share) return { success: false, error: 'This property link is invalid or expired.' }
+
+    const { data: lead, error: leadError } = await admin.from('leads')
+      .select('id, organization_id')
+      .eq('id', share.lead_id)
+      .eq('organization_id', share.organization_id)
+      .maybeSingle() as { data: { id: string; organization_id: string } | null; error: unknown }
+    if (leadError) throw leadError
+    if (!lead) return { success: false, error: 'The lead could not be found.' }
+
+    const { data: lastCall, error: lastCallError } = await admin.from('calls')
+      .select('agent_id')
+      .eq('lead_id', lead.id)
+      .eq('organization_id', lead.organization_id)
+      .not('agent_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle() as { data: { agent_id: string | null } | null; error: unknown }
+    if (lastCallError) throw lastCallError
+
+    const excludedAgentIds = new Set<string>()
+    const tryAgent = async (agentId: string) => {
+      const { data: profile, error: profileError } = await admin.from('profiles')
+        .select('id')
+        .eq('id', agentId)
+        .eq('organization_id', lead.organization_id)
+        .eq('is_active', true)
+        .eq('is_available', true)
+        .maybeSingle() as { data: { id: string } | null; error: unknown }
+      if (profileError) throw profileError
+      if (!profile) return false
+
+      const { data: activeCall, error: activeCallError } = await admin.from('calls')
+        .select('id')
+        .eq('organization_id', lead.organization_id)
+        .eq('agent_id', agentId)
+        .in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+        .limit(1)
+        .maybeSingle() as { data: { id: string } | null; error: unknown }
+      if (activeCallError) throw activeCallError
+      if (activeCall) return false
+      return CallService.triggerAgentCallForAgent(lead.id, agentId, { isPriority: true })
+    }
+
+    const primaryAgentId = lastCall?.agent_id ?? null
+    if (primaryAgentId) {
+      excludedAgentIds.add(primaryAgentId)
+      if (await tryAgent(primaryAgentId)) {
+        return { success: true, data: { queued: false }, message: 'Your request has been sent to the agent.' }
+      }
+    }
+
+    let useGlobalOrder = false
+    for (let attempt = 0; attempt < 100; attempt++) {
+      let agent = await getNextAutoCallAgent(
+        lead.organization_id,
+        useGlobalOrder ? null : share.property_id,
+        Array.from(excludedAgentIds)
+      )
+      if (!agent && !useGlobalOrder) {
+        useGlobalOrder = true
+        attempt--
+        continue
+      }
+      if (!agent) break
+      excludedAgentIds.add(agent.id)
+      if (await tryAgent(agent.id)) {
+        return { success: true, data: { queued: false }, message: 'Your request has been sent to an available agent.' }
+      }
+    }
+
+    const { data: orgAgents, error: agentsError } = await admin.from('profiles')
+      .select('id')
+      .eq('organization_id', lead.organization_id)
+      .eq('is_active', true)
+      .in('role', ['sales_agent', 'sales_manager', 'admin', 'field_executive']) as {
+        data: Array<{ id: string }> | null; error: unknown
+      }
+    if (agentsError) throw agentsError
+    const deferredExclusions = primaryAgentId
+      ? (orgAgents ?? []).map((agent) => agent.id).filter((id) => id !== primaryAgentId)
+      : []
+    const queueEntry = await enqueueLead(lead.id, true, lead.organization_id, { excludedAgentIds: deferredExclusions })
+    if (queueEntry.alreadyQueued) {
+      const { error: queueUpdateError } = await admin.from('call_queue')
+        .update({ priority: 1, excluded_agent_ids: deferredExclusions } as never)
+        .eq('id', queueEntry.id)
+        .eq('status', 'pending')
+      if (queueUpdateError) throw queueUpdateError
+    }
+    return { success: true, data: { queued: true }, message: 'All agents are busy. Your request has been queued as a priority call.' }
+  } catch (error) {
+    console.error('Property microsite call request failed:', error)
+    return { success: false, error: 'We could not connect your request. Please try again shortly.' }
   }
 }
 
@@ -567,12 +708,27 @@ export async function createLeadFromReferral(
     if (!referralResult.success || !call.referral) return { success: false, error: 'This call has no unconverted referral.' }
 
     const { data: originalLead, error: originalLeadError } = await ctx.supabase.from('leads')
-      .select('id, full_name')
+      .select('id, full_name, phone')
       .eq('id', call.lead_id)
       .eq('organization_id', ctx.profile.organization_id)
-      .maybeSingle() as { data: { id: string; full_name: string } | null; error: unknown }
+      .maybeSingle() as { data: { id: string; full_name: string; phone: string } | null; error: unknown }
     if (originalLeadError) throw originalLeadError
     if (!originalLead) return { success: false, error: 'The referring lead could not be found.' }
+
+    if (normalizePhoneForComparison(parsedInput.data.phoneNumber) === normalizePhoneForComparison(originalLead.phone)) {
+      const { error: duplicatePhoneActivityError } = await ctx.supabase.from('lead_activities').insert({
+        lead_id: originalLead.id,
+        organization_id: ctx.profile.organization_id,
+        performed_by: ctx.profile.id,
+        type: 'note',
+        title: 'AI referral phone matches the original customer',
+        body: `AI detected a referral (Name: ${parsedInput.data.referralName}), but the phone number provided was the same as the current customer. Agent must collect the correct number.`,
+        metadata: { call_id: call.id, referral_name: parsedInput.data.referralName, duplicate_phone: true },
+      } as never)
+      if (duplicatePhoneActivityError) throw duplicatePhoneActivityError
+      revalidatePath(`/leads/${originalLead.id}`)
+      return { success: false, error: 'This phone number matches the current customer. Collect the referral’s correct number before creating a lead.' }
+    }
 
     // Claim the referral by clearing the JSON before insertion so concurrent clicks
     // cannot create duplicate leads. Restore it if lead insertion fails.
@@ -635,7 +791,7 @@ export async function createLeadFromReferral(
   }
 }
 
-export async function createLeadAction(input: CreateLeadInput): Promise<ActionResult<{ id: string }>> {
+export async function createLeadAction(input: CreateLeadInput): Promise<ActionResult<{ id: string; existing?: boolean }>> {
   const parsed = createLeadSchema.safeParse(input)
   if (!parsed.success) {
     return {
@@ -650,6 +806,64 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
 
   const { profile } = ctx
   const data = parsed.data
+
+  const { data: existingLead, error: duplicateLookupError } = await ctx.supabase.from('leads')
+    .select('id, full_name, phone, interested_in, budget_min, budget_max, location_preference, status')
+    .eq('organization_id', profile.organization_id)
+    .eq('phone', data.phone)
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle() as { data: { id: string; full_name: string; phone: string; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; status: string } | null; error: unknown }
+
+  if (duplicateLookupError) return { success: false, error: 'Could not check for an existing lead. Please try again.' }
+  if (existingLead) {
+    const newRequirements = {
+      interested_in: data.interested_in || existingLead.interested_in,
+      budget_min: data.budget_min ?? existingLead.budget_min,
+      budget_max: data.budget_max ?? existingLead.budget_max,
+      location_preference: data.location_preference || existingLead.location_preference,
+    }
+    const nextStatus = data.interested_in || data.budget_min != null || data.budget_max != null || data.location_preference
+      ? 'interested'
+      : 'new'
+    const { error: updateError } = await ctx.supabase.from('leads').update({
+      full_name: data.full_name,
+      email: data.email || undefined,
+      alternate_phone: data.alternate_phone || undefined,
+      interested_in: newRequirements.interested_in,
+      budget_min: newRequirements.budget_min,
+      budget_max: newRequirements.budget_max,
+      location_preference: newRequirements.location_preference,
+      status: nextStatus,
+    } as never).eq('id', existingLead.id).eq('organization_id', profile.organization_id)
+    if (updateError) return { success: false, error: 'Could not update the existing lead.' }
+
+    const oldRequirements = {
+      interested_in: existingLead.interested_in,
+      budget_min: existingLead.budget_min,
+      budget_max: existingLead.budget_max,
+      location_preference: existingLead.location_preference,
+    }
+    const source = data.is_referral ? 'referral' : data.source
+    const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+      lead_id: existingLead.id,
+      organization_id: profile.organization_id,
+      performed_by: profile.id,
+      type: 'note',
+      title: 'Returning Customer',
+      body: `Customer returned via ${source}. Previous requirements: ${JSON.stringify(oldRequirements)}. New requirements: ${JSON.stringify(newRequirements)}.`,
+      metadata: { source, previous_requirements: oldRequirements, new_requirements: newRequirements },
+    } as never)
+    if (activityError) console.error('Returning customer updated, but activity logging failed:', activityError)
+    try {
+      await enqueueLead(existingLead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+    } catch (queueError) {
+      console.error('Returning customer updated but could not be queued for an Ainvox call:', queueError)
+    }
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${existingLead.id}`)
+    return { success: true, data: { id: existingLead.id, existing: true }, message: 'Existing lead found and updated with this inquiry.' }
+  }
 
   // Auto-assign an agent
   const assignedTo = await autoAssignAgent(profile.organization_id)

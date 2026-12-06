@@ -44,7 +44,7 @@ function getPlaybackUrl(value: unknown): string | null {
 }
 
 export async function POST(request: Request) {
-  console.log('🚀 Ainvox Status Webhook Hit:', request.url)
+  console.log('🚀 Webhook Hit', request.url)
   try {
     let payload: Record<string, unknown>
     try {
@@ -84,7 +84,13 @@ export async function POST(request: Request) {
       .eq('ainvox_uuid', String(uuid))
       .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; status: string; duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string; notes: string | null; agent_attempts: number; client_attempts: number; agent_status: string | null; client_status: string | null; ringing_at: string | null; answered_at: string | null; ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null; client_ringing_at: string | null; client_answered_at: string | null } | null }
 
-    if (!callLog) return NextResponse.json({ error: 'Call log not found.' }, { status: 404 })
+    if (!callLog) {
+      console.warn('Ainvox status received before its call row could be matched:', {
+        uuid,
+        leg: new URL(request.url).searchParams.get('leg'),
+      })
+      return NextResponse.json({ success: true, ignored: 'Call log not found.' }, { status: 200 })
+    }
 
     const durationValue = data.duration ?? data.callDuration ?? data.call_duration
     const parsedDuration = durationValue == null ? null : Number.parseInt(String(durationValue), 10)

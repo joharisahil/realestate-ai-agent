@@ -28,6 +28,75 @@ export async function createWalkInLead(
   if (!role?.permissions?.can_view_reception) return { success: false, error: 'You do not have permission to create reception leads.' }
 
   const data = parsed.data
+  const { data: existingLead, error: duplicateLookupError } = await supabase.from('leads')
+    .select('id, full_name, assigned_to, interested_in, budget_min, budget_max, location_preference')
+    .eq('organization_id', profile.organization_id)
+    .eq('phone', data.phone)
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle() as { data: { id: string; full_name: string; assigned_to: string | null; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null } | null; error: { message: string } | null }
+  if (duplicateLookupError) return { success: false, error: 'Could not check for an existing lead. Please try again.' }
+
+  if (existingLead) {
+    const assignedTo = existingLead.assigned_to || await LeadAssignmentService.selectAgent(profile.organization_id)
+    const previousRequirements = {
+      interested_in: existingLead.interested_in,
+      budget_min: existingLead.budget_min,
+      budget_max: existingLead.budget_max,
+      location_preference: existingLead.location_preference,
+    }
+    const newRequirements = {
+      interested_in: data.interested_in || existingLead.interested_in,
+      budget_min: data.budget_min ?? existingLead.budget_min,
+      budget_max: data.budget_max ?? existingLead.budget_max,
+      location_preference: data.location_preference || existingLead.location_preference,
+    }
+    const { error: updateError } = await supabase.from('leads').update({
+      full_name: data.full_name,
+      email: data.email || undefined,
+      alternate_phone: data.alternate_phone || undefined,
+      interested_in: newRequirements.interested_in,
+      budget_min: newRequirements.budget_min,
+      budget_max: newRequirements.budget_max,
+      location_preference: newRequirements.location_preference,
+      status: data.interested_in || data.budget_min != null || data.budget_max != null || data.location_preference ? 'interested' : 'new',
+      ...(assignedTo ? { assigned_to: assignedTo, assigned_at: new Date().toISOString() } : {}),
+    } as never).eq('id', existingLead.id).eq('organization_id', profile.organization_id)
+    if (updateError) return { success: false, error: 'Could not update the existing lead.' }
+
+    const { error: activityError } = await supabase.from('lead_activities').insert({
+      lead_id: existingLead.id,
+      organization_id: profile.organization_id,
+      performed_by: profile.id,
+      type: 'note',
+      title: 'Returning Customer',
+      body: `Customer returned via reception. Previous requirements: ${JSON.stringify(previousRequirements)}. New requirements: ${JSON.stringify(newRequirements)}.`,
+      metadata: { source: 'reception', previous_requirements: previousRequirements, new_requirements: newRequirements },
+    } as never)
+    if (activityError) console.error('Returning walk-in lead updated, but activity logging failed:', activityError)
+
+    const message = 'Existing lead found! Added to their history instead of creating a new lead.'
+    if (actionType === 'auto_call') {
+      try {
+        const callStarted = await CallService.triggerAgentCall(existingLead.id)
+        if (!callStarted) console.error('Returning walk-in lead was updated, but Ainvox could not be started.')
+      } catch (callError) {
+        console.error('Returning walk-in lead was updated, but Ainvox could not be started:', callError)
+      }
+    } else {
+      try {
+        await enqueueLead(existingLead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+      } catch (queueError) {
+        console.error('Returning walk-in lead updated but could not be queued:', queueError)
+      }
+    }
+
+    revalidatePath('/reception')
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${existingLead.id}`)
+    return { success: true, data: { id: existingLead.id }, message }
+  }
+
   const assignedTo = await LeadAssignmentService.selectAgent(profile.organization_id)
   const { data: lead, error } = await supabase.from('leads').insert({
     organization_id: profile.organization_id,

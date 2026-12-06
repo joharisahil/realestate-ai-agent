@@ -5,14 +5,14 @@ import { useRouter } from 'next/navigation'
 import { Loader2, UserRoundPlus } from 'lucide-react'
 import { createLeadFromReferral } from '@/modules/leads/actions'
 
-type ReferralInfo = { name: string | null; relation: string | null; requirements: string | null }
+type ReferralInfo = { name: string | null; relation: string | null; requirements: string | null; phone?: string | null }
 
 const INPUT_CLASS = 'mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
 
 export default function AiReferralCard({ callId, referral }: { callId: string; referral: ReferralInfo }) {
   const router = useRouter()
   const [name, setName] = useState(referral.name ?? '')
-  const [phone, setPhone] = useState('')
+  const [phone, setPhone] = useState(referral.phone ?? '')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
 

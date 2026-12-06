@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     const { data: dueItems, error: queueError } = await admin.from('call_queue')
       .select('organization_id')
       .eq('status', 'pending').lte('scheduled_at', now.toISOString())
-      .order('priority', { ascending: false }).order('scheduled_at', { ascending: true }).limit(200) as {
+      .order('priority', { ascending: false }).order('created_at', { ascending: true }).limit(200) as {
         data: Array<{ organization_id: string }> | null; error: { message: string } | null
       }
     if (queueError) throw queueError
@@ -59,6 +59,12 @@ export async function GET(request: NextRequest) {
       const item = await dequeueNext(organizationId)
       console.log('[process-call-queue] Dequeued item:', item || 'No item found')
       if (!item) continue
+      console.log('[process-call-queue] Dequeued lead_id and priority:', {
+        lead_id: item.lead_id,
+        priority: item.priority,
+        queue_id: item.id,
+        organization_id: organizationId,
+      })
       const { data: lead, error: leadError } = await admin.from('leads')
         .select('id, organization_id, interested_in, metadata')
         .eq('id', item.lead_id).eq('organization_id', organizationId).maybeSingle() as {

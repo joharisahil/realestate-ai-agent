@@ -5,6 +5,10 @@ import { transcribeRecording } from '@/services/ai/transcription.service'
 
 export const maxDuration = 300
 
+function normalizePhoneForComparison(phone: string) {
+  return phone.replace(/\D/g, '')
+}
+
 export async function POST(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET
   if (!cronSecret) {
@@ -39,6 +43,40 @@ export async function POST(request: NextRequest) {
 
     const transcript = await transcribeRecording(call.recording_url)
     const analysis = await analyzeCallTranscript(transcript)
+
+    if (analysis.referral?.phone) {
+      const { data: originalLead, error: originalLeadError } = await admin.from('leads')
+        .select('id, phone')
+        .eq('id', call.lead_id)
+        .eq('organization_id', call.organization_id)
+        .maybeSingle() as { data: { id: string; phone: string } | null; error: unknown }
+      if (originalLeadError) throw originalLeadError
+
+      if (originalLead && normalizePhoneForComparison(analysis.referral.phone) === normalizePhoneForComparison(originalLead.phone)) {
+        const noteTitle = 'AI detected a referral phone matching the current customer'
+        const { data: existingNote, error: noteLookupError } = await admin.from('lead_activities')
+          .select('id')
+          .eq('lead_id', originalLead.id)
+          .eq('organization_id', call.organization_id)
+          .eq('title', noteTitle)
+          .eq('metadata->>call_id', call.id)
+          .maybeSingle() as { data: { id: string } | null; error: unknown }
+        if (noteLookupError) throw noteLookupError
+        if (!existingNote) {
+          const referralName = analysis.referral.name || 'Unknown'
+          const { error: noteError } = await admin.from('lead_activities').insert({
+            lead_id: originalLead.id,
+            organization_id: call.organization_id,
+            performed_by: call.agent_id,
+            type: 'note',
+            title: noteTitle,
+            body: `AI detected a referral (Name: ${referralName}), but the phone number provided was the same as the current customer. Agent must collect the correct number.`,
+            metadata: { call_id: call.id, referral_name: referralName, duplicate_phone: true },
+          } as never)
+          if (noteError) throw noteError
+        }
+      }
+    }
 
     const { error: updateError } = await admin
       .from('calls')

@@ -425,6 +425,7 @@ export interface Database {
           message_id: string | null
           status: 'sent' | 'delivered' | 'read' | 'failed'
           created_at: string
+          tracking_token: string
         }
         Insert: {
           id?: string
@@ -435,6 +436,7 @@ export interface Database {
           message_id?: string | null
           status?: 'sent' | 'delivered' | 'read' | 'failed'
           created_at?: string
+          tracking_token?: string
         }
         Update: {
           id?: string
@@ -445,6 +447,36 @@ export interface Database {
           message_id?: string | null
           status?: 'sent' | 'delivered' | 'read' | 'failed'
           created_at?: string
+          tracking_token?: string
+        }
+      }
+      property_views: {
+        Row: {
+          id: string
+          organization_id: string
+          lead_id: string
+          property_id: string
+          viewed_at: string
+          ip_address: string | null
+          user_agent: string | null
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          lead_id: string
+          property_id: string
+          viewed_at?: string
+          ip_address?: string | null
+          user_agent?: string | null
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          lead_id?: string
+          property_id?: string
+          viewed_at?: string
+          ip_address?: string | null
+          user_agent?: string | null
         }
       }
       activities: {

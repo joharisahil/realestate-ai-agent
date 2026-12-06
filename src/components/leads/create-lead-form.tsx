@@ -40,6 +40,7 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
   const router = useRouter()
   const [serverError, setServerError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
+  const [existingLeadFound, setExistingLeadFound] = useState(false)
 
   const {
     register,
@@ -64,11 +65,12 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
     setServerError(null)
     const result = await createLeadAction(data)
     if (result.success) {
+      setExistingLeadFound(Boolean(result.data.existing))
       setSuccess(true)
       reset()
       setTimeout(() => {
         if (onClose) onClose()
-        router.push('/leads')
+        router.push(result.data.existing ? `/leads/${result.data.id}` : '/leads')
         router.refresh()
       }, 1200)
     } else {
@@ -87,8 +89,8 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
           <CheckCircle2 className="w-8 h-8 text-emerald-400" />
         </div>
         <div className="text-center">
-          <p className="text-slate-900 font-semibold">Lead Created!</p>
-          <p className="text-slate-500 text-sm mt-1">Added to the call queue for business hours</p>
+          <p className="text-slate-900 font-semibold">{existingLeadFound ? 'Returning Lead Updated' : 'Lead Created!'}</p>
+          <p className="text-slate-500 text-sm mt-1">{existingLeadFound ? 'This inquiry was added to the existing lead history.' : 'Added to the call queue for business hours'}</p>
         </div>
       </motion.div>
     )
@@ -254,10 +256,13 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
           </div>
         </div>
 
-        <label className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 sm:col-span-2">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" {...register('priority_call')} />
-          <span><span className="block text-sm font-semibold text-slate-900">Priority Call (Jump Queue)</span><span className="mt-0.5 block text-xs text-slate-600">Place this lead ahead of normal calls in the automated call queue.</span></span>
-        </label>
+        <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 sm:col-span-2">
+          <input id="priority_call" type="checkbox" onClick={(e) => e.stopPropagation()}  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" {...register('priority_call')} />
+          <label htmlFor="priority_call" className="cursor-pointer">
+            <span className="block text-sm font-semibold text-slate-900">Priority Call (Jump Queue)</span>
+            <span className="mt-0.5 block text-xs text-slate-600">Place this lead ahead of normal calls in the automated call queue.</span>
+          </label>
+        </div>
 
         {/* Interested In */}
         <div className="space-y-1.5 sm:col-span-2">

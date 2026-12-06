@@ -51,6 +51,7 @@ export default function MatchingPropertiesSelector({ leadId, properties }: { lea
                     <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">{property.match_score}% match</span>
                   </div>
                   {property.was_sent && <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700"><Check className="h-3.5 w-3.5" />Sent on {property.sent_at ? new Date(property.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'date unavailable'}</p>}
+                  {!!property.view_count && <p className="mt-1 inline-flex rounded-full bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700">Viewed {property.view_count} {property.view_count === 1 ? 'time' : 'times'}</p>}
                   <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><MapPin className="h-3.5 w-3.5 shrink-0" />{property.location}</p>
                   <p className="mt-3 text-base font-semibold text-slate-900">{formatCurrency(property.price)}</p>
                   <p className="mt-1 text-xs leading-5 text-slate-500">{property.match_reason}</p>
