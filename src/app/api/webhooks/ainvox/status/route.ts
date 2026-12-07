@@ -3,6 +3,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { initiateAinvoxLegCall } from '@/services/ainvox.service'
 import { enqueueLead } from '@/services/queue.service'
 
+export const maxDuration = 30
+
 const STATUS_MAP: Record<string, string> = {
   queued: 'queued',
   initiated: 'initiated',
@@ -78,14 +80,30 @@ export async function POST(request: Request) {
     }
 
     const admin = createAdminClient()
-    const { data: callLog } = await admin
-      .from('calls')
-      .select('id, lead_id, organization_id, agent_id, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at')
-      .eq('ainvox_uuid', String(uuid))
-      .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; status: string; duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string; notes: string | null; agent_attempts: number; client_attempts: number; agent_status: string | null; client_status: string | null; ringing_at: string | null; answered_at: string | null; ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null; client_ringing_at: string | null; client_answered_at: string | null } | null }
+    type CallLog = {
+      id: string; lead_id: string; organization_id: string; agent_id: string | null; status: string
+      duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string
+      notes: string | null; agent_attempts: number; client_attempts: number; agent_status: string | null
+      client_status: string | null; ringing_at: string | null; answered_at: string | null
+      ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null
+      client_ringing_at: string | null; client_answered_at: string | null
+    }
+    let callLog: CallLog | null = null
+    for (let retry = 0; retry <= 3; retry++) {
+      const { data, error: lookupError } = await admin
+        .from('calls')
+        .select('id, lead_id, organization_id, agent_id, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at')
+        .eq('ainvox_uuid', String(uuid))
+        .maybeSingle() as { data: CallLog | null; error: unknown }
+      if (lookupError) throw lookupError
+      callLog = data
+      if (callLog || retry === 3) break
+      console.warn(`[ainvox-status] Call row not found for UUID; retrying in 2s (${retry + 1}/3).`, { uuid })
+      await new Promise(resolve => setTimeout(resolve, 2_000))
+    }
 
     if (!callLog) {
-      console.warn('Ainvox status received before its call row could be matched:', {
+      console.error('Ainvox status call row was still missing after 3 retries:', {
         uuid,
         leg: new URL(request.url).searchParams.get('leg'),
       })
