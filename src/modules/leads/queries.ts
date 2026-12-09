@@ -2,11 +2,6 @@ import { createClient } from '@/lib/supabase/server'
 
 export interface PaginatedLeadFilters {
   search?: string
-  status?: string
-  priority?: string
-  source?: string
-  assigned_to?: string
-  sort?: string
   page?: number
   limit?: number
 }
@@ -34,9 +29,12 @@ export interface LeadListItem {
   budget_max: number | null
   location_preference: string | null
   created_at: string
+  last_activity_at: string | null
   assigned_to: string | null
+  metadata: Record<string, unknown> | null
   profiles: { full_name: string; avatar_url: string | null } | null
   aiReviewRequired: boolean
+  inboundReviewRequired: boolean
 }
 
 async function getOrganizationContext() {
@@ -106,7 +104,7 @@ export async function getLeadStats(organizationId?: string): Promise<LeadsStats>
   }
 }
 
-export async function getPaginatedLeads(filters: PaginatedLeadFilters = {}) {
+export async function getLeadsWithFilters(filters: PaginatedLeadFilters = {}) {
   const context = await getOrganizationContext()
   if (!context) {
     return {
@@ -129,20 +127,15 @@ export async function getPaginatedLeads(filters: PaginatedLeadFilters = {}) {
   const queryPromise = (async () => {
     let query: any = context.supabase
       .from('leads')
-      .select(`id, full_name, phone, email, source, status, priority, interested_in, budget_min, budget_max, location_preference, created_at, assigned_to, profiles:assigned_to ( full_name, avatar_url )`, { count: 'exact' })
+      .select(`id, full_name, phone, email, source, status, priority, interested_in, budget_min, budget_max, location_preference, created_at, last_activity_at, next_follow_up, assigned_to, metadata, profiles:assigned_to ( full_name, avatar_url )`, { count: 'exact' })
       .eq('organization_id', context.organizationId)
 
     if (search) {
       query = query.or(`full_name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%`)
     }
-    if (filters.status && filters.status !== 'all') query = query.eq('status', filters.status)
-    if (filters.priority && filters.priority !== 'all') query = query.eq('priority', filters.priority)
-    if (filters.source && filters.source !== 'all') query = query.eq('source', filters.source)
-    if (filters.assigned_to && filters.assigned_to !== 'all') query = query.eq('assigned_to', filters.assigned_to)
-
-    const ascending = filters.sort === 'oldest'
     const { data, count, error } = await query
-      .order('created_at', { ascending })
+      .order('last_activity_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
       .range(start, end) as { data: LeadListItem[] | null; count: number | null; error: unknown }
 
     if (error) throw error
@@ -169,9 +162,14 @@ export async function getPaginatedLeads(filters: PaginatedLeadFilters = {}) {
   }
   const leads = pageData.leads.map(lead => ({
     ...lead,
+    inboundReviewRequired: lead.metadata?.source === 'inbound_call' &&
+      lead.metadata?.requires_review === true && latestCallByLead.get(lead.id)?.ai_approved !== true,
     aiReviewRequired: latestCallByLead.get(lead.id)?.ai_approved === false &&
       latestCallByLead.get(lead.id)?.ai_insights != null,
   }))
 
   return { ...pageData, leads, stats }
 }
+
+// Compatibility export for existing page consumers while they transition to the filter query.
+export const getPaginatedLeads = getLeadsWithFilters

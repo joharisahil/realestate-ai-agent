@@ -109,6 +109,49 @@ export async function updateBusinessHoursAction(input: {
   return { success: true, data: undefined, message: 'Business hours saved.' }
 }
 
+export async function updateOfficeDetailsAction(input: {
+  officeAddress: string
+  officeMapUrl: string
+  inboundNumber: string
+}): Promise<ActionResult> {
+  const ctx = await getContext()
+  if (!ctx) return { success: false, error: 'Not authenticated' }
+  const { profile, supabase } = ctx
+  if (profile.role !== 'admin') return { success: false, error: 'Only organization admins can update office details.' }
+
+  const officeAddress = input.officeAddress.trim().slice(0, 500)
+  const officeMapUrl = input.officeMapUrl.trim().slice(0, 2000)
+  const inboundNumber = input.inboundNumber.trim().slice(0, 32)
+  if (officeMapUrl) {
+    try {
+      const url = new URL(officeMapUrl)
+      if (url.protocol !== 'https:') return { success: false, error: 'Office map URL must use HTTPS.' }
+    } catch {
+      return { success: false, error: 'Enter a valid office map URL.' }
+    }
+  }
+  if (inboundNumber && !/^\+?[0-9 ()-]{8,24}$/.test(inboundNumber)) {
+    return { success: false, error: 'Enter a valid Ainvox inbound phone number.' }
+  }
+
+  const { data: org, error: readError } = await supabase.from('organizations')
+    .select('settings').eq('id', profile.organization_id).maybeSingle() as {
+      data: { settings: Record<string, unknown> | null } | null; error: { message: string } | null
+    }
+  if (readError) return { success: false, error: readError.message }
+  const { error } = await supabase.from('organizations').update({
+    settings: {
+      ...(org?.settings || {}),
+      office_address: officeAddress || null,
+      office_map_url: officeMapUrl || null,
+      ainvox_inbound_number: inboundNumber || null,
+    },
+  } as never).eq('id', profile.organization_id)
+  if (error) return { success: false, error: error.message }
+  revalidatePath('/settings')
+  return { success: true, data: undefined, message: 'Office details saved.' }
+}
+
 export async function toggleAgentAvailabilityAction(
   isAvailable: boolean
 ): Promise<ActionResult<{ is_available: boolean }>> {

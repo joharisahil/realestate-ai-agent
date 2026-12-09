@@ -3,12 +3,16 @@ import { redirect } from 'next/navigation'
 import SettingsForm from '@/components/settings/settings-form'
 import BusinessHoursForm from '@/components/settings/business-hours-form'
 import type { BusinessHoursFormValues } from '@/components/settings/business-hours-form'
+import OfficeDetailsForm from '@/components/settings/office-details-form'
 
 interface OrgSettings {
   lead_assignment_mode?: 'round_robin' | 'least_busy'
   lead_assignment_fallback_agent?: string
   business_hours?: { start?: string; end?: string; timezone?: string }
   breaks?: Array<{ start?: string; end?: string; label?: string }>
+  office_address?: string | null
+  office_map_url?: string | null
+  ainvox_inbound_number?: string | null
 }
 
 export default async function SettingsPage() {
@@ -72,7 +76,14 @@ export default async function SettingsPage() {
         userRole={profile.role}
         agents={agents || []}
       />
-      {profile.role === 'admin' && <BusinessHoursForm initialValues={businessHoursValues} />}
+      {profile.role === 'admin' && <>
+        <BusinessHoursForm initialValues={businessHoursValues} />
+        <OfficeDetailsForm initialValues={{
+          officeAddress: settings.office_address || '',
+          officeMapUrl: settings.office_map_url || '',
+          inboundNumber: settings.ainvox_inbound_number || '',
+        }} />
+      </>}
     </div>
   )
 }

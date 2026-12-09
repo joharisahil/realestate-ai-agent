@@ -77,7 +77,14 @@ export async function GET(request: NextRequest) {
       console.log('[process-call-queue] Initial available agent:', availableAgent || 'No agent found')
       if (!availableAgent) continue
 
-      const item = await dequeueNext(organizationId)
+      const item = await dequeueNext(organizationId) as {
+        id: string
+        lead_id: string
+        priority: number
+        attempts: number
+        retry_chain_id: string | null
+        excluded_agent_ids: string[]
+      } | null
       console.log('[process-call-queue] Dequeued item:', item || 'No item found')
       if (!item) continue
       console.log('[process-call-queue] Dequeued lead_id and priority:', {

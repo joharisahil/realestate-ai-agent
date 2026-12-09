@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin'
+import { ensureInitialLifecycle } from '@/services/lead-lifecycle.service'
 
 export type AssignmentMode = 'round_robin' | 'least_busy'
 
@@ -12,6 +13,10 @@ interface OrgSettings {
  * Implements Round-Robin, Least-Busy, availability-aware routing, and robust fallback rules.
  */
 export class LeadAssignmentService {
+  static async initializeLeadLifecycle(leadId: string, organizationId: string, startedBy?: string | null) {
+    return ensureInitialLifecycle(leadId, organizationId, startedBy)
+  }
+
   /**
    * Automatically select and assign an agent to a new lead.
    * Updates last_assigned_at for the assigned agent to keep sequential tracking correct.

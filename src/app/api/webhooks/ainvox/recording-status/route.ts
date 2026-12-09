@@ -32,54 +32,135 @@ export async function POST(request: NextRequest) {
     console.log('Ainvox recording webhook payload:', JSON.stringify(payload))
 
     const data = payload?.data && typeof payload.data === 'object' ? payload.data : payload
-    const phoneNumber = data.phoneNumber || data.phone_number || data.to
+    const agentPhoneValue = data.phoneNumber || data.phone_number || data.to
+    const phoneNumber = typeof agentPhoneValue === 'string' ? agentPhoneValue.trim() : ''
     const recordingObject = data.recording && typeof data.recording === 'object' ? data.recording : null
     const recordingUrl = toPlaybackUrl(
       data.signedUrl || data.signed_url || data.recordingUrl || data.recording_url || recordingObject?.url ||
       data.filePath || data.file_path || data.recordingPath || data.recording_path || data.path || recordingObject?.path || data.recording
     )
 
-    if (typeof phoneNumber !== 'string' || !phoneNumber.trim() || !recordingUrl) {
-      return NextResponse.json({ error: 'Customer phone number and recording URL/path are required.' }, { status: 400 })
+    if (!phoneNumber || !recordingUrl) {
+      return NextResponse.json({ error: 'Call phone number and recording URL/path are required.' }, { status: 400 })
     }
 
     const admin = createAdminClient()
-    const phone = phoneNumber.trim()
-    const digitsOnly = phone.replace(/\D/g, '')
-    const phoneCandidates = Array.from(new Set([phone, digitsOnly, digitsOnly ? `+${digitsOnly}` : ''].filter(Boolean)))
-    const { data: matchingLeads, error: leadLookupError } = await admin
-      .from('leads')
-      .select('id')
-      .in('phone', phoneCandidates)
-      .order('created_at', { ascending: false })
-      .limit(1) as { data: Array<{ id: string }> | null; error: unknown }
+    const payloadOrganizationId = data.organization_id || data.organizationId
+    const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString()
+    type MatchedCall = {
+      id: string
+      lead_id: string
+      organization_id: string
+      status: string
+      direction: string
+      answered_at: string | null
+      created_at: string
+    }
+    let call: MatchedCall | null = null
+    for (let attempt = 0; attempt <= 3; attempt++) {
+      const organizationIsValid = typeof payloadOrganizationId === 'string' && /^[0-9a-f-]{36}$/i.test(payloadOrganizationId)
+      const inboundMatches: MatchedCall[] = []
 
-    if (leadLookupError) throw leadLookupError
-    const lead = matchingLeads?.[0]
-    if (!lead) return NextResponse.json({ error: 'Lead for customer phone number not found.' }, { status: 404 })
+      // Inbound recording callbacks carry the agent's phone. Match directly
+      // against calls.agent_phone and also against the agent profile phone for
+      // rows created before agent_phone was added.
+      let inboundByPhone = admin.from('calls')
+        .select('id, lead_id, organization_id, status, direction, answered_at, created_at')
+        .eq('agent_phone', phoneNumber)
+        .eq('direction', 'inbound')
+        .gte('created_at', cutoff)
+      if (organizationIsValid) inboundByPhone = inboundByPhone.eq('organization_id', payloadOrganizationId)
+      const { data: directInboundCall, error: directInboundError } = await inboundByPhone
+        .order('created_at', { ascending: false }).limit(1).maybeSingle() as {
+          data: MatchedCall | null
+          error: unknown
+        }
+      if (directInboundError) throw directInboundError
+      if (directInboundCall) inboundMatches.push(directInboundCall)
 
-    const { data: call, error: callLookupError } = await admin
-      .from('calls')
-      .select('id, lead_id')
-      .eq('lead_id', lead.id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle() as { data: { id: string; lead_id: string } | null; error: unknown }
+      let agentQuery = admin.from('profiles').select('id').eq('phone', phoneNumber)
+      if (organizationIsValid) agentQuery = agentQuery.eq('organization_id', payloadOrganizationId)
+      const { data: matchingAgents, error: agentLookupError } = await agentQuery as {
+        data: Array<{ id: string }> | null
+        error: unknown
+      }
+      if (agentLookupError) throw agentLookupError
+      const matchingAgentIds = (matchingAgents || []).map((agent) => agent.id)
 
-    if (callLookupError) throw callLookupError
-    if (!call) return NextResponse.json({ error: 'Call record for lead not found.' }, { status: 404 })
+      if (matchingAgentIds.length > 0) {
+        let inboundByAgent = admin.from('calls')
+          .select('id, lead_id, organization_id, status, direction, answered_at, created_at')
+          .in('agent_id', matchingAgentIds)
+          .eq('direction', 'inbound')
+          .gte('created_at', cutoff)
+        if (organizationIsValid) inboundByAgent = inboundByAgent.eq('organization_id', payloadOrganizationId)
+        const { data: agentInboundCall, error: agentInboundError } = await inboundByAgent
+          .order('created_at', { ascending: false }).limit(1).maybeSingle() as {
+            data: MatchedCall | null
+            error: unknown
+          }
+        if (agentInboundError) throw agentInboundError
+        if (agentInboundCall) inboundMatches.push(agentInboundCall)
+      }
 
+      call = inboundMatches.sort((left, right) =>
+        new Date(right.created_at).getTime() - new Date(left.created_at).getTime()
+      )[0] || null
+
+      // Outbound callbacks carry the client's phone. Resolve the lead first,
+      // then select its newest outbound call from the same 30-minute window.
+      if (!call) {
+        let leadQuery = admin.from('leads').select('id').eq('phone', phoneNumber)
+        if (organizationIsValid) leadQuery = leadQuery.eq('organization_id', payloadOrganizationId)
+        const { data: matchingLeads, error: leadLookupError } = await leadQuery as {
+          data: Array<{ id: string }> | null
+          error: unknown
+        }
+        if (leadLookupError) throw leadLookupError
+        const leadIds = (matchingLeads || []).map((lead) => lead.id)
+        if (leadIds.length > 0) {
+          let outboundQuery = admin.from('calls')
+            .select('id, lead_id, organization_id, status, direction, answered_at, created_at')
+            .in('lead_id', leadIds)
+            .eq('direction', 'outbound')
+            .gte('created_at', cutoff)
+          if (organizationIsValid) outboundQuery = outboundQuery.eq('organization_id', payloadOrganizationId)
+          const { data: outboundCall, error: outboundLookupError } = await outboundQuery
+            .order('created_at', { ascending: false }).limit(1).maybeSingle() as {
+              data: MatchedCall | null
+              error: unknown
+            }
+          if (outboundLookupError) throw outboundLookupError
+          call = outboundCall
+        }
+      }
+      if (call || attempt === 3) break
+      console.warn(`[ainvox-recording] Call row not found yet; retry ${attempt + 1}/3.`, { phoneNumber })
+      await new Promise(resolve => setTimeout(resolve, 1_000))
+    }
+    if (!call) {
+      console.warn('[ainvox-recording] No recent call row after retries; accepting webhook for later retry.', { phoneNumber })
+      return NextResponse.json({ success: true, pending: true, reason: 'call_not_ready' })
+    }
+
+    const callUpdate: Record<string, unknown> = { recording_url: recordingUrl }
+    if (call.direction === 'inbound') {
+      callUpdate.status = 'completed'
+      if (!call.answered_at) callUpdate.answered_at = new Date().toISOString()
+    }
     const { error: callUpdateError } = await admin
       .from('calls')
-      .update({ recording_url: recordingUrl } as never)
+      .update(callUpdate as never)
       .eq('id', call.id)
     if (callUpdateError) throw callUpdateError
 
     const { data: latestActivities, error: activityLookupError } = await admin
       .from('lead_activities')
       .select('id, metadata')
-      .eq('lead_id', lead.id)
+      .eq('lead_id', call.lead_id)
+      .eq('organization_id', call.organization_id)
       .eq('type', 'call')
+      .eq('metadata->>call_id', call.id)
       .order('created_at', { ascending: false })
       .limit(1) as { data: Array<{ id: string; metadata: Record<string, unknown> | null }> | null; error: unknown }
 
@@ -97,7 +178,7 @@ export async function POST(request: NextRequest) {
 
     // Run after the webhook response is sent so the provider is not held open
     // while transcription and analysis complete.
-    after(async () => {
+    if (call.status === 'completed' || call.direction === 'inbound') after(async () => {
       try {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL
         const cronSecret = process.env.CRON_SECRET

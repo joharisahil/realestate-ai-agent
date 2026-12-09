@@ -10,6 +10,31 @@ async function handleFlowRequest(request: NextRequest) {
   const agentId = searchParams.get('agentId')
 
   if (type === 'end') return hangup()
+  if (type === 'inbound_bridge') {
+    if (!leadId) return hangup()
+    const admin = createAdminClient()
+    const { data: lead, error } = await admin.from('leads')
+      .select('id, organization_id, phone')
+      .eq('id', leadId)
+      .maybeSingle() as { data: { id: string; organization_id: string; phone: string | null } | null; error: unknown }
+    if (error || !lead?.phone) return hangup()
+
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')
+    const callerId = process.env.AINVOX_CALLER_ID?.trim()
+    if (!appUrl || !callerId) return hangup()
+    const responseJson = {
+      action: 'Dial',
+      callerId,
+      numbers: [lead.phone],
+      timeout: 30,
+      record: 'true',
+      recordStatusUrl: `${appUrl}/api/webhooks/ainvox/recording-status`,
+      callStatusUrl: `${appUrl}/api/webhooks/ainvox/status?leg=client`,
+      flowUrl: `${appUrl}/api/webhooks/ainvox/flow?type=end`,
+    }
+    console.log('Returning Inbound Bridge JSON:', JSON.stringify(responseJson))
+    return NextResponse.json(responseJson)
+  }
   if (type === 'followup') {
     const followupId = searchParams.get('followupId')
     if (!followupId) return hangup()

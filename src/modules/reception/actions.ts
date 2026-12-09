@@ -121,9 +121,17 @@ export async function createWalkInLead(
     return { success: false, error: 'Could not add the lead. Please try again.' }
   }
 
+  let lifecycleId: string | null = null
+  try {
+    lifecycleId = await LeadAssignmentService.initializeLeadLifecycle(lead.id, profile.organization_id, profile.id)
+  } catch (lifecycleError) {
+    console.error('Walk-in lead was created but its initial lifecycle could not be initialized:', lifecycleError)
+  }
+
   const { error: activityError } = await supabase.from('lead_activities').insert({
     lead_id: lead.id,
     organization_id: profile.organization_id,
+    lifecycle_id: lifecycleId,
     performed_by: profile.id,
     type: 'note',
     title: 'Walk-in lead created',

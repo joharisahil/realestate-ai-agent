@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowUpRight, MapPin, PhoneCall, UserRound } from 'lucide-react'
+import { ArrowUpRight, MapPin, PhoneCall, UserRound, History } from 'lucide-react'
 import { callWithAinvox } from '@/lib/ainvox-dialer'
 import { formatCurrency, formatRelative, getInitials } from '@/lib/utils'
 import type { LeadListItem, LeadsStats } from '@/modules/leads/queries'
@@ -130,7 +130,11 @@ export default function LeadsDataTable({ leads, totalCount, stats, page, limit, 
                 <td className="max-w-[230px] px-3 py-3 align-middle">
                   <div className="flex min-w-0 items-center gap-2">
                     <Link href={`/leads/${lead.id}`} className="truncate text-sm font-semibold text-slate-900 hover:text-blue-700">{lead.full_name}</Link>
-                    {lead.aiReviewRequired && (
+                    {lead.inboundReviewRequired ? (
+                      <Link href={`/leads/${lead.id}`} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[9px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200" aria-label={`Inbound call review required for ${lead.full_name}`}>
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />Action Required: Inbound Call
+                      </Link>
+                    ) : lead.aiReviewRequired && (
                       <Link href={`/leads/${lead.id}`} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[9px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200" aria-label={`Review AI analysis for ${lead.full_name}`}>
                         <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />Review Required
                       </Link>
@@ -161,6 +165,9 @@ export default function LeadsDataTable({ leads, totalCount, stats, page, limit, 
                   <div className="flex items-center justify-end gap-1.5">
                     <Link href={`/leads/${lead.id}`} className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-700">
                       View <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+                    <Link href={`/leads/${lead.id}/history`} className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900" aria-label={`View history for ${lead.full_name}`}>
+                      <History className="h-3.5 w-3.5" />History
                     </Link>
                     <button type="button" onClick={() => handleCall(lead)} disabled={!lead.phone || callingId === lead.id} aria-label={`Call ${lead.full_name}`} title={lead.phone ? 'Call lead' : 'No phone number'} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">
                       <PhoneCall className="h-3.5 w-3.5" />{callingId === lead.id ? 'Calling…' : 'Call'}

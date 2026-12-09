@@ -2,11 +2,12 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { BarChart3, Bell, Building2, CalendarCheck, ClipboardCheck, LayoutDashboard, Settings, Users, X, ConciergeBell } from 'lucide-react'
+import { BarChart3, Bell, Building2, CalendarCheck, ClipboardCheck, LayoutDashboard, Settings, Users, X, ConciergeBell, PhoneCall } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/call-board', label: 'Call Board', icon: PhoneCall },
   { href: '/leads', label: 'Leads', icon: Users },
   { href: '/properties', label: 'Properties', icon: Building2 },
   { href: '/followups', label: 'Follow-ups', icon: CalendarCheck },

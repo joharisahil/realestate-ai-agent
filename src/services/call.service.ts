@@ -2,6 +2,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { initiateAinvoxCall } from '@/services/ainvox.service'
 import { getLeadRoutingPropertyId, getNextAutoCallAgent, type RoutableAgent } from '@/services/auto-call-routing.service'
 import type { EnqueueCallOptions } from '@/services/queue.service'
+import {
+  checkLifecycleTriggerForLead,
+  ensureInitialLifecycle,
+  startNewLifecycleForLead,
+} from '@/services/lead-lifecycle.service'
 
 interface CallLead {
   id: string
@@ -11,6 +16,8 @@ interface CallLead {
   assigned_to: string | null
   interested_in: string | null
   metadata: unknown
+  status: string
+  lifecycle_id: string | null
 }
 
 /** Starts an immediate automated call, used by the receptionist's explicit bypass action. */
@@ -18,7 +25,7 @@ export class CallService {
   static async triggerAgentCall(leadId: string): Promise<boolean> {
     const admin = createAdminClient()
     const { data: lead } = await admin.from('leads')
-      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata')
+      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata, status, lifecycle_id')
       .eq('id', leadId).maybeSingle() as { data: CallLead | null }
     if (!lead) {
       console.error(`Ainvox call skipped: lead ${leadId} was not found.`)
@@ -38,7 +45,7 @@ export class CallService {
   static async triggerAgentCallForAgent(leadId: string, agentId: string, callOptions: EnqueueCallOptions = {}): Promise<boolean> {
     const admin = createAdminClient()
     const { data: lead } = await admin.from('leads')
-      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata')
+      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata, status, lifecycle_id')
       .eq('id', leadId).maybeSingle() as { data: CallLead | null }
     if (!lead) return false
 
@@ -55,10 +62,20 @@ export class CallService {
   private static async startCall(lead: CallLead, agent: RoutableAgent, callOptions: EnqueueCallOptions = {}): Promise<boolean> {
     if (!agent.phone) return false
     const admin = createAdminClient()
+    let lifecycleId = lead.lifecycle_id
+    try {
+      const trigger = await checkLifecycleTriggerForLead(lead.id)
+      lifecycleId = trigger.shouldStartNew
+        ? await startNewLifecycleForLead(lead.id, trigger.reason, agent.id)
+        : lifecycleId || await ensureInitialLifecycle(lead.id, lead.organization_id, agent.id)
+    } catch (lifecycleError) {
+      console.error('Could not prepare lead lifecycle before call; continuing call flow:', lifecycleError)
+    }
     const { data: callLog, error: callError } = await admin.from('calls').insert({
       organization_id: lead.organization_id,
       lead_id: lead.id,
       agent_id: agent.id,
+      lifecycle_id: lifecycleId,
       direction: 'outbound',
       status: 'initiated',
       agent_attempts: callOptions.callAttempt || 0,
@@ -87,6 +104,7 @@ export class CallService {
       await admin.from('lead_activities').insert({
         lead_id: lead.id,
         organization_id: lead.organization_id,
+        lifecycle_id: lifecycleId,
         performed_by: null,
         type: 'call',
         title: 'Call Response Initiated',

@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { autoAssignAgent } from '@/modules/leads/actions'
 import { enqueueLead } from '@/services/queue.service'
 import { NotificationService } from '@/services/notification.service'
+import { LeadAssignmentService } from '@/services/lead-assignment.service'
 
 // ─── GET HANDLER: META/FACEBOOK WEBHOOK VERIFICATION ────────────────────────
 export async function GET(request: NextRequest) {
@@ -267,6 +268,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to record lead in database.' }, { status: 500 })
     }
 
+    let lifecycleId: string | null = null
+    try {
+      lifecycleId = await LeadAssignmentService.initializeLeadLifecycle(lead.id, orgId, assignedAgentId)
+    } catch (lifecycleError) {
+      console.error('Webhook lead was created but its initial lifecycle could not be initialized:', lifecycleError)
+    }
+
     try {
       const priorityLead = ['high', 'hot'].includes(String(body.priority || '').toLowerCase())
       await enqueueLead(lead.id, priorityLead, orgId)
@@ -290,6 +298,7 @@ export async function POST(request: NextRequest) {
     await admin.from('lead_activities').insert({
       lead_id: lead.id,
       organization_id: orgId,
+      lifecycle_id: lifecycleId,
       performed_by: null, // System action
       type: 'note',
       title: `Lead auto-captured via webhook (${source})`,

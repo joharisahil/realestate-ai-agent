@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { analyzeCallTranscript } from '@/services/ai/analysis.service'
 import { transcribeRecording } from '@/services/ai/transcription.service'
+import {
+  checkLifecycleTriggerForLead,
+  ensureInitialLifecycle,
+  startNewLifecycleForLead,
+} from '@/services/lead-lifecycle.service'
 
 export const maxDuration = 300
 
@@ -33,13 +38,42 @@ export async function POST(request: NextRequest) {
     const admin = createAdminClient()
     const { data: call, error: lookupError } = await admin
       .from('calls')
-      .select('id, lead_id, organization_id, agent_id, recording_url')
+      .select('id, lead_id, organization_id, agent_id, recording_url, lifecycle_id')
       .eq('id', callId.trim())
-      .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; recording_url: string | null } | null; error: unknown }
+      .maybeSingle() as { data: { id: string; lead_id: string; organization_id: string; agent_id: string | null; recording_url: string | null; lifecycle_id: string | null } | null; error: unknown }
 
     if (lookupError) throw lookupError
     if (!call) return NextResponse.json({ error: 'Call not found.' }, { status: 404 })
     if (!call.recording_url) return NextResponse.json({ error: 'Call has no recording URL.' }, { status: 409 })
+
+    let lifecycleId: string | null = call.lifecycle_id
+    try {
+      const { data: leadForLifecycle, error: lifecycleLeadError } = await admin.from('leads')
+        .select('id, organization_id, status, lifecycle_id, assigned_to')
+        .eq('id', call.lead_id).eq('organization_id', call.organization_id).maybeSingle() as {
+          data: { id: string; organization_id: string; status: string; lifecycle_id: string | null; assigned_to: string | null } | null
+          error: unknown
+        }
+      if (lifecycleLeadError) throw lifecycleLeadError
+      if (!leadForLifecycle) throw new Error('Call lead was not found for lifecycle processing.')
+
+      lifecycleId = leadForLifecycle.lifecycle_id || await ensureInitialLifecycle(
+        call.lead_id, call.organization_id, call.agent_id
+      )
+      // Ingestion may already have opened a cycle. Only evaluate the re-engagement
+      // trigger when this call is not yet tagged with the lead's active cycle.
+      if (call.lifecycle_id !== lifecycleId) {
+        const trigger = await checkLifecycleTriggerForLead(call.lead_id)
+        if (trigger.shouldStartNew) {
+          lifecycleId = await startNewLifecycleForLead(call.lead_id, trigger.reason, call.agent_id || leadForLifecycle.assigned_to)
+        }
+        const { error: lifecycleTagError } = await admin.from('calls').update({ lifecycle_id: lifecycleId } as never)
+          .eq('id', call.id)
+        if (lifecycleTagError) throw lifecycleTagError
+      }
+    } catch (lifecycleError) {
+      console.error('Could not apply lifecycle transition to call; continuing AI processing:', lifecycleError)
+    }
 
     const transcript = await transcribeRecording(call.recording_url)
     const analysis = await analyzeCallTranscript(transcript)
@@ -67,6 +101,7 @@ export async function POST(request: NextRequest) {
           const { error: noteError } = await admin.from('lead_activities').insert({
             lead_id: originalLead.id,
             organization_id: call.organization_id,
+            lifecycle_id: lifecycleId,
             performed_by: call.agent_id,
             type: 'note',
             title: noteTitle,
@@ -80,7 +115,7 @@ export async function POST(request: NextRequest) {
 
     const { error: updateError } = await admin
       .from('calls')
-      .update({ transcript, ai_insights: analysis, referral: analysis.referral } as never)
+      .update({ transcript, ai_insights: analysis, referral: analysis.referral, lifecycle_id: lifecycleId } as never)
       .eq('id', call.id)
     if (updateError) throw updateError
 
@@ -89,6 +124,7 @@ export async function POST(request: NextRequest) {
       .insert({
         lead_id: call.lead_id,
         organization_id: call.organization_id,
+        lifecycle_id: lifecycleId,
         performed_by: call.agent_id,
         type: 'note',
         title: 'AI Analysis Complete',

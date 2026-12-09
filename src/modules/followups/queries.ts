@@ -101,10 +101,10 @@ export async function getFollowUps(
   return data ?? []
 }
 
-export async function getFollowUpsForLead(leadId: string): Promise<FollowUpDetail[]> {
+export async function getFollowUpsForLead(leadId: string, lifecycleId?: string | null): Promise<FollowUpDetail[]> {
   const supabase = await createClient()
 
-  const { data, error } = await supabase
+  let query = supabase
     .from('followups')
     .select(`
       *,
@@ -112,7 +112,8 @@ export async function getFollowUpsForLead(leadId: string): Promise<FollowUpDetai
       profiles:assigned_to ( full_name, avatar_url )
     `)
     .eq('lead_id', leadId)
-    .order('due_at', { ascending: true }) as { data: FollowUpDetail[] | null, error: any }
+  if (lifecycleId) query = (query as any).eq('lifecycle_id', lifecycleId)
+  const { data, error } = await query.order('due_at', { ascending: true }) as { data: FollowUpDetail[] | null, error: any }
 
   if (error) {
     console.error('Error fetching followups for lead:', error)

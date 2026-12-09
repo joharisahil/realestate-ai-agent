@@ -4,6 +4,7 @@ import { autoAssignAgent } from '@/modules/leads/actions'
 import { PhoneParserService } from '@/services/phone-parser.service'
 import { enqueueLead } from '@/services/queue.service'
 import { NotificationService } from '@/services/notification.service'
+import { LeadAssignmentService } from '@/services/lead-assignment.service'
 
 // ─── GET HANDLER: INSTAGRAM WEBHOOK VERIFICATION ────────────────────────────
 export async function GET(request: NextRequest) {
@@ -178,6 +179,13 @@ export async function POST(request: NextRequest) {
             continue
           }
 
+          let lifecycleId: string | null = null
+          try {
+            lifecycleId = await LeadAssignmentService.initializeLeadLifecycle(newLead.id, orgId, assignedAgentId)
+          } catch (lifecycleError) {
+            console.error('Instagram lead was created but its initial lifecycle could not be initialized:', lifecycleError)
+          }
+
           try {
             await enqueueLead(newLead.id, false, orgId)
           } catch (queueError) {
@@ -202,6 +210,7 @@ export async function POST(request: NextRequest) {
           await admin.from('lead_activities').insert({
             lead_id: newLead.id,
             organization_id: orgId,
+            lifecycle_id: lifecycleId,
             performed_by: null,
             type: 'note',
             title: 'Lead auto-captured from Instagram DM',

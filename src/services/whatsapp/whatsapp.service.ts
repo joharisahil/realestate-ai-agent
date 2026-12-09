@@ -186,6 +186,17 @@ export async function sendWhatsAppMessage(
   return sendWhatsAppTextMessage(leadPhone, message, customerServiceWindowOpen)
 }
 
+/** Sends the free-form response that follows a customer's inbound call. */
+export async function sendInboundWelcomeWhatsApp(
+  phone: string,
+  officeMapUrl: string | null,
+  bookingLink: string
+): Promise<WhatsAppSendResult> {
+  const officeLine = officeMapUrl ? `\n\nVisit our office: ${officeMapUrl}` : ''
+  const message = `Hi! Our agents are currently busy. We will call you back shortly. If you prefer, you can schedule a specific time here: ${bookingLink}${officeLine}`
+  return sendWhatsAppTextMessage(phone, message, true)
+}
+
 /** Sends the approved after-hours queue template configured in Meta Business Manager. */
 export async function sendAfterHoursCallQueueTemplate(
   leadPhone: string,

@@ -123,6 +123,128 @@ export async function updateLeadStatus(leadId: string, newStatus: string): Promi
   }
 }
 
+export async function updateLeadDetailsAction(input: {
+  leadId: string
+  fullName: string
+  phone: string
+  interestedIn: string
+}): Promise<ActionResult> {
+  const parsed = z.object({
+    leadId: z.string().uuid(),
+    fullName: z.string().trim().min(2).max(120),
+    phone: z.string().trim().min(8).max(24).regex(/^\+?[0-9 ()-]+$/),
+    interestedIn: z.string().trim().max(1000),
+  }).safeParse(input)
+  if (!parsed.success) return { success: false, error: 'Enter a valid name, phone number, and requirement.' }
+
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+    const { data: lead, error: lookupError } = await ctx.supabase.from('leads')
+      .select('id, full_name, phone, interested_in')
+      .eq('id', parsed.data.leadId)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as {
+        data: { id: string; full_name: string; phone: string | null; interested_in: string | null } | null
+        error: unknown
+      }
+    if (lookupError) throw lookupError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+
+    const newRequirement = parsed.data.interestedIn || null
+    const requirementChanged = (lead.interested_in || '') !== (newRequirement || '')
+    const { error: updateError } = await ctx.supabase.from('leads').update({
+      full_name: parsed.data.fullName,
+      phone: parsed.data.phone,
+      interested_in: newRequirement,
+    } as never).eq('id', lead.id).eq('organization_id', ctx.profile.organization_id)
+    if (updateError) throw updateError
+
+    if (requirementChanged) {
+      const oldRequirement = lead.interested_in || 'Not specified'
+      const updatedRequirement = newRequirement || 'Not specified'
+      const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+        lead_id: lead.id,
+        organization_id: ctx.profile.organization_id,
+        performed_by: ctx.profile.id,
+        type: 'note',
+        title: 'Requirements updated',
+        body: `Requirements updated from ${oldRequirement} to ${updatedRequirement}`,
+        metadata: { previous_requirements: lead.interested_in, new_requirements: newRequirement },
+      } as never)
+      if (activityError) console.error('Lead updated but requirement history could not be recorded:', activityError)
+    }
+
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${lead.id}`)
+    return { success: true, data: undefined, message: 'Lead details saved.' }
+  } catch (error) {
+    console.error('Failed to update lead details:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not update lead details.' }
+  }
+}
+
+export async function assignLeadAgentAction(leadId: string, agentId: string | null): Promise<ActionResult> {
+  const parsedLeadId = z.string().uuid().safeParse(leadId)
+  const parsedAgentId = agentId === null ? { success: true as const, data: null } : z.string().uuid().safeParse(agentId)
+  if (!parsedLeadId.success || !parsedAgentId.success) return { success: false, error: 'Choose a valid lead and agent.' }
+
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+    if (!['admin', 'sales_manager'].includes(ctx.profile.role)) {
+      return { success: false, error: 'Only admins or sales managers can reassign leads.' }
+    }
+
+    const { data: lead, error: leadError } = await ctx.supabase.from('leads')
+      .select('id, assigned_to')
+      .eq('id', parsedLeadId.data)
+      .eq('organization_id', ctx.profile.organization_id)
+      .maybeSingle() as { data: { id: string; assigned_to: string | null } | null; error: unknown }
+    if (leadError) throw leadError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+
+    let agentName = 'Unassigned'
+    if (parsedAgentId.data) {
+      const { data: agent, error: agentError } = await ctx.supabase.from('profiles')
+        .select('id, full_name')
+        .eq('id', parsedAgentId.data)
+        .eq('organization_id', ctx.profile.organization_id)
+        .eq('is_active', true)
+        .maybeSingle() as { data: { id: string; full_name: string } | null; error: unknown }
+      if (agentError) throw agentError
+      if (!agent) return { success: false, error: 'Selected agent is not active in your organization.' }
+      agentName = agent.full_name
+    }
+
+    const { error: updateError } = await ctx.supabase.from('leads').update({
+      assigned_to: parsedAgentId.data,
+      assigned_at: parsedAgentId.data ? new Date().toISOString() : null,
+    } as never).eq('id', lead.id).eq('organization_id', ctx.profile.organization_id)
+    if (updateError) throw updateError
+
+    if (lead.assigned_to !== parsedAgentId.data) {
+      const { error: activityError } = await ctx.supabase.from('lead_activities').insert({
+        lead_id: lead.id,
+        organization_id: ctx.profile.organization_id,
+        performed_by: ctx.profile.id,
+        type: 'assignment',
+        title: `Lead assigned to ${agentName}`,
+        body: 'Lead assignment updated by an administrator.',
+        metadata: { previous_assigned_to: lead.assigned_to, assigned_to: parsedAgentId.data },
+      } as never)
+      if (activityError) console.error('Lead reassigned but assignment activity could not be recorded:', activityError)
+    }
+
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${lead.id}`)
+    return { success: true, data: undefined, message: `Lead assigned to ${agentName}.` }
+  } catch (error) {
+    console.error('Failed to reassign lead:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not reassign lead.' }
+  }
+}
+
 export async function approveAiAnalysis(
   callId: string,
   requirementsOverride: unknown,
@@ -765,6 +887,12 @@ export async function createLeadFromReferral(
     }
 
     try {
+      await LeadAssignmentService.initializeLeadLifecycle(newLead.id, ctx.profile.organization_id, ctx.profile.id)
+    } catch (lifecycleError) {
+      console.error('Referral lead was created but its initial lifecycle could not be initialized:', lifecycleError)
+    }
+
+    try {
       await enqueueLead(newLead.id, false, ctx.profile.organization_id)
     } catch (queueError) {
       console.error('Referral lead was created but could not be queued for an Ainvox call:', queueError)
@@ -898,10 +1026,18 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     return { success: false, error: 'Failed to create lead. Please try again.' }
   }
 
+  let lifecycleId: string | null = null
+  try {
+    lifecycleId = await LeadAssignmentService.initializeLeadLifecycle(lead.id, profile.organization_id, profile.id)
+  } catch (lifecycleError) {
+    console.error('Lead was created but its initial lifecycle could not be initialized:', lifecycleError)
+  }
+
   // Log activity
   await ctx.supabase.from('lead_activities').insert({
     lead_id: lead.id,
     organization_id: profile.organization_id,
+    lifecycle_id: lifecycleId,
     performed_by: profile.id,
     type: 'note',
     title: 'Lead created',
@@ -999,4 +1135,29 @@ export async function addLeadNoteAction(input: AddLeadNoteInput): Promise<Action
 
   revalidatePath(`/leads/${parsed.data.lead_id}`)
   return { success: true, data: undefined, message: 'Note added' }
+}
+
+/** Starts the existing Ainvox bridge for an authenticated agent from the pre-call brief. */
+export async function startPreCallForLead(leadId: string): Promise<ActionResult<{ callStarted: boolean }>> {
+  const ctx = await getContext()
+  if (!ctx) return { success: false, error: 'Not authenticated.' }
+  const { data: lead, error } = await ctx.supabase.from('leads')
+    .select('id, assigned_to')
+    .eq('id', leadId)
+    .eq('organization_id', ctx.profile.organization_id)
+    .maybeSingle() as { data: { id: string; assigned_to: string | null } | null; error: unknown }
+  if (error || !lead) return { success: false, error: 'Lead not found in your organization.' }
+
+  try {
+    const callStarted = lead.assigned_to
+      ? await CallService.triggerAgentCallForAgent(lead.id, lead.assigned_to)
+      : await CallService.triggerAgentCall(lead.id)
+    if (!callStarted) return { success: false, error: 'No available assigned agent could be reached.' }
+    revalidatePath(`/leads/${leadId}`)
+    revalidatePath('/call-board')
+    return { success: true, data: { callStarted: true }, message: 'Call initiated.' }
+  } catch (cause) {
+    console.error('Pre-call bridge could not be started:', cause)
+    return { success: false, error: cause instanceof Error ? cause.message : 'Could not start the call.' }
+  }
 }

@@ -104,6 +104,7 @@ export interface Database {
           id: string
           created_at: string
           updated_at: string
+          last_activity_at: string | null
           organization_id: string
           full_name: string
           phone: string | null
@@ -124,6 +125,7 @@ export interface Database {
           metadata: Json | null
           notes: string | null
           follow_up_at: string | null
+          next_follow_up: string | null
           raw_payload: Json | null
           instagram_thread_id: string | null
           facebook_lead_id: string | null
@@ -134,6 +136,7 @@ export interface Database {
           id?: string
           created_at?: string
           updated_at?: string
+          last_activity_at?: string | null
           organization_id: string
           full_name: string
           phone?: string | null
@@ -154,6 +157,7 @@ export interface Database {
           metadata?: Json | null
           notes?: string | null
           follow_up_at?: string | null
+          next_follow_up?: string | null
           raw_payload?: Json | null
           instagram_thread_id?: string | null
           facebook_lead_id?: string | null
@@ -164,6 +168,7 @@ export interface Database {
           id?: string
           created_at?: string
           updated_at?: string
+          last_activity_at?: string | null
           organization_id?: string
           full_name?: string
           phone?: string | null
@@ -184,6 +189,7 @@ export interface Database {
           metadata?: Json | null
           notes?: string | null
           follow_up_at?: string | null
+          next_follow_up?: string | null
           raw_payload?: Json | null
           instagram_thread_id?: string | null
           facebook_lead_id?: string | null

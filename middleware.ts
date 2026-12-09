@@ -12,6 +12,8 @@ const PUBLIC_ROUTES = [
 // Routes that are always accessible (API webhooks, static files etc.)
 const ALWAYS_PUBLIC_PREFIXES = [
   '/api/webhooks/',
+  '/api/public/',
+  '/book-call',
   '/p/',
   '/_next/',
   '/favicon.ico',
