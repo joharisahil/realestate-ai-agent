@@ -6,6 +6,17 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import type { ActionResult, Profile } from '@/types'
 
 // ─────────────────────────────────────────────────────────────────────────────
+// HELPER: Normalize role key for profiles.role
+// Converts "Sales Agent" / "sales-agent" → "sales_agent"
+// ─────────────────────────────────────────────────────────────────────────────
+function normalizeProfileRole(roleKey: string): string {
+  return roleKey
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // FETCH ALL MEMBERS
 // ─────────────────────────────────────────────────────────────────────────────
 export interface TeamMember extends Profile {
@@ -19,7 +30,6 @@ export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>>
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    // Get active user organization
     const { data: profile } = await supabase
       .from('profiles')
       .select('organization_id')
@@ -45,11 +55,14 @@ export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>>
       : { data: [] as Array<{ id: string; role_key: string; name: string }> }
     const roleById = new Map((roles || []).map((role) => [role.id, role]))
 
-    return { success: true, data: (members || []).map((member) => ({
-      ...member,
-      assigned_role_key: member.role_id ? roleById.get(member.role_id)?.role_key || null : null,
-      assigned_role_name: member.role_id ? roleById.get(member.role_id)?.name || null : null,
-    })) }
+    return {
+      success: true,
+      data: (members || []).map((member) => ({
+        ...member,
+        assigned_role_key: member.role_id ? roleById.get(member.role_id)?.role_key || null : null,
+        assigned_role_name: member.role_id ? roleById.get(member.role_id)?.name || null : null,
+      }))
+    }
   } catch (err: any) {
     console.error('Fatal error getOrgMembersAction:', err)
     return { success: false, error: err.message || 'An unexpected error occurred' }
@@ -57,7 +70,7 @@ export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TOGGLE AVAILABILITY (Round Robin/Call assignment status)
+// TOGGLE AVAILABILITY
 // ─────────────────────────────────────────────────────────────────────────────
 export async function toggleAvailabilityAction(
   memberId: string,
@@ -68,7 +81,6 @@ export async function toggleAvailabilityAction(
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    // Retrieve active user profile to authorize manager check
     const { data: currentUserProfile } = await supabase
       .from('profiles')
       .select('organization_id, role')
@@ -77,7 +89,6 @@ export async function toggleAvailabilityAction(
 
     if (!currentUserProfile) return { success: false, error: 'User profile not found' }
 
-    // Users can edit themselves. Managers/Admins can edit anyone in their organization.
     const isEditingSelf = user.id === memberId
     const isAuthorized = isEditingSelf || ['admin', 'sales_manager'].includes(currentUserProfile.role)
 
@@ -109,14 +120,13 @@ export async function toggleAvailabilityAction(
 // ─────────────────────────────────────────────────────────────────────────────
 export async function updateMemberRoleAction(
   memberId: string,
-  role: 'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager'
+  role: 'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager' | 'receptionist'
 ): Promise<ActionResult> {
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    // Only users with Manage Users permission can change assigned roles.
     const { data: currentUserProfile } = await supabase
       .from('profiles')
       .select('organization_id, role, role_id')
@@ -127,7 +137,9 @@ export async function updateMemberRoleAction(
       && currentUserProfile.role_id
       ? await supabase.from('roles').select('permissions').eq('id', currentUserProfile.role_id).single() as { data: { permissions: Record<string, boolean> } | null }
       : { data: null }
-    if (!currentUserProfile || (currentUserProfile.role !== 'admin' && currentUserProfile.role !== 'sales_manager' && !currentRole?.permissions?.can_manage_users)) return { success: false, error: 'Manage Users permission is required to modify team roles.' }
+    if (!currentUserProfile || (currentUserProfile.role !== 'admin' && currentUserProfile.role !== 'sales_manager' && !currentRole?.permissions?.can_manage_users)) {
+      return { success: false, error: 'Manage Users permission is required to modify team roles.' }
+    }
 
     const { data: assignedRole } = await supabase.from('roles').select('id, role_key')
       .eq('organization_id', currentUserProfile.organization_id).eq('role_key', role).single()
@@ -135,7 +147,10 @@ export async function updateMemberRoleAction(
 
     const { error } = await createAdminClient()
       .from('profiles')
-      .update({ role_id: assignedRole.id, role: assignedRole.role_key.toLowerCase() } as never)
+      .update({
+        role_id: assignedRole.id,
+        role: normalizeProfileRole(assignedRole.role_key),
+      } as never)
       .eq('id', memberId)
       .eq('organization_id', currentUserProfile.organization_id)
 
@@ -160,14 +175,13 @@ export async function addTeamMemberAction(input: {
   email: string
   phone: string
   role_id?: string
-  role?: 'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager'
+  role?: 'admin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager' | 'receptionist'
 }): Promise<ActionResult> {
   try {
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    // Authorize: Only admins and sales managers can invite/add team members
     const { data: currentUserProfile } = await supabase
       .from('profiles')
       .select('organization_id, role, role_id')
@@ -188,7 +202,6 @@ export async function addTeamMemberAction(input: {
       : await adminClient.from('roles').select('id, role_key').eq('organization_id', currentUserProfile.organization_id).eq('role_key', input.role || 'sales_agent').single()
     if (!assignedRole) return { success: false, error: 'Choose a valid role in your organization.' }
 
-    // 1. Create auth account with generic temporary password
     const tempPassword = 'EstateFlowTempPassword123!'
     const { data: authData, error: authError } = await adminClient.auth.admin.createUser({
       email: input.email,
@@ -214,7 +227,6 @@ export async function addTeamMemberAction(input: {
       .maybeSingle() as { data: { routing_priority: number } | null }
     const routingPriority = (highestPriorityProfile?.routing_priority || 0) + 1
 
-    // 2. Insert profile record
     const { error: profileError } = await adminClient
       .from('profiles')
       .insert({
@@ -224,7 +236,7 @@ export async function addTeamMemberAction(input: {
         email: input.email,
         phone: input.phone || null,
         role_id: assignedRole.id,
-        role: assignedRole.role_key.toLowerCase(),
+        role: normalizeProfileRole(assignedRole.role_key),
         routing_priority: routingPriority,
         is_available: true,
         is_active: true
@@ -237,10 +249,10 @@ export async function addTeamMemberAction(input: {
     }
 
     revalidatePath('/team')
-    return { 
-      success: true, 
-      data: undefined, 
-      message: `Successfully invited ${input.full_name}! Temporary Password is: ${tempPassword}` 
+    return {
+      success: true,
+      data: undefined,
+      message: `Successfully invited ${input.full_name}! Temporary Password is: ${tempPassword}`
     }
   } catch (err: any) {
     console.error('Fatal error addTeamMemberAction:', err)
@@ -248,7 +260,9 @@ export async function addTeamMemberAction(input: {
   }
 }
 
-
+// ─────────────────────────────────────────────────────────────────────────────
+// USER MANAGEMENT CONTEXT
+// ─────────────────────────────────────────────────────────────────────────────
 async function getUserManagementContext() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -290,7 +304,11 @@ export async function updateManagedUserAction(
     if (!target) return { success: false, error: 'User not found in your organization.' }
 
     const { error } = await context.admin.from('profiles')
-      .update({ role_id: role.id, role: role.role_key.toLowerCase(), is_active: isActive } as never)
+      .update({
+        role_id: role.id,
+        role: normalizeProfileRole(role.role_key),
+        is_active: isActive,
+      } as never)
       .eq('id', memberId).eq('organization_id', context.profile.organization_id)
     if (error) return { success: false, error: error.message }
 
