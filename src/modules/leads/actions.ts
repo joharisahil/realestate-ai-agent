@@ -839,7 +839,7 @@ export async function triggerPropertyCall(
 
     let useGlobalOrder = false
     for (let attempt = 0; attempt < 100; attempt++) {
-      let agent = await getNextAutoCallAgent(
+      const agent = await getNextAutoCallAgent(
         lead.organization_id,
         useGlobalOrder ? null : share.property_id,
         Array.from(excludedAgentIds)
