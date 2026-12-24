@@ -10,7 +10,7 @@ export default async function LeadLifecycleHistoryPage({ params }: { params: Pro
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
-  const { data: lead } = await supabase.from('leads').select('id, full_name').eq('id', leadId).maybeSingle()
+  const { data: lead } = await supabase.from('leads').select('id, full_name').eq('id', leadId).maybeSingle<{ id: string; full_name: string }>()
   if (!lead) notFound()
   const latestLifecycle = await getLatestLifecycle(leadId)
 
