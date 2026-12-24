@@ -52,6 +52,9 @@ export default function FollowUpsList({
   // Completion outcome panel active state
   const [completeActiveId, setCompleteActiveId] = useState<string | null>(null)
   const [outcomeNotes, setOutcomeNotes] = useState('')
+  const [gpsPhotoDataUrl, setGpsPhotoDataUrl] = useState('')
+  const [gpsPosition, setGpsPosition] = useState<{ latitude: number; longitude: number } | null>(null)
+  const [completeError, setCompleteError] = useState('')
 
   const handleTabChange = (tab: string) => {
     const params = new URLSearchParams(searchParams.toString())
@@ -59,18 +62,55 @@ export default function FollowUpsList({
     router.push(`/followups?${params.toString()}`)
   }
 
-  const handleComplete = async (id: string) => {
+  const handleComplete = async (id: string, outcome: 'completed' | 'no_show' = 'completed') => {
     setActionLoading((prev) => ({ ...prev, [id]: 'completing' }))
     const result = await completeFollowUpAction({
       id,
       outcome_notes: outcomeNotes,
+      outcome,
+      ...(outcome === 'completed' && gpsPhotoDataUrl && gpsPosition ? {
+        gps_photo_data_url: gpsPhotoDataUrl,
+        gps_latitude: gpsPosition.latitude,
+        gps_longitude: gpsPosition.longitude,
+      } : {}),
     })
     if (result.success) {
       setCompleteActiveId(null)
       setOutcomeNotes('')
+      setGpsPhotoDataUrl('')
+      setGpsPosition(null)
+      setCompleteError('')
       router.refresh()
-    }
+    } else setCompleteError(result.error || 'Could not complete the follow-up.')
     setActionLoading((prev) => ({ ...prev, [id]: false }))
+  }
+
+  const handleSitePhoto = (file?: File) => {
+    setCompleteError('')
+    setGpsPhotoDataUrl('')
+    setGpsPosition(null)
+    if (!file) return
+    if (!file.type.startsWith('image/')) { setCompleteError('Choose an image file.'); return }
+    if (file.size > 10 * 1024 * 1024) { setCompleteError('Choose an image smaller than 10 MB.'); return }
+    if (!navigator.geolocation) { setCompleteError('This device does not support GPS location.'); return }
+    navigator.geolocation.getCurrentPosition(position => {
+      const objectUrl = URL.createObjectURL(file)
+      const image = new Image()
+      image.onload = () => {
+        URL.revokeObjectURL(objectUrl)
+        const scale = Math.min(1, 1280 / Math.max(image.width, image.height))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(image.width * scale)
+        canvas.height = Math.round(image.height * scale)
+        canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height)
+        const compressed = canvas.toDataURL('image/jpeg', 0.68)
+        if (compressed.length > 900_000) { setCompleteError('Photo is still too large after compression. Choose a smaller image.'); return }
+        setGpsPhotoDataUrl(compressed)
+        setGpsPosition({ latitude: position.coords.latitude, longitude: position.coords.longitude })
+      }
+      image.onerror = () => { URL.revokeObjectURL(objectUrl); setCompleteError('Could not read the selected photo.') }
+      image.src = objectUrl
+    }, () => setCompleteError('Allow location access to attach GPS coordinates to the photo.'), { enableHighAccuracy: true, timeout: 15000 })
   }
 
   const handleSnooze = async (id: string) => {
@@ -289,6 +329,14 @@ export default function FollowUpsList({
                       onChange={(e) => setOutcomeNotes(e.target.value)}
                       className="input-field text-xs py-2 h-16 resize-none w-full"
                     />
+                    {item.type === 'site_visit' && <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+                      <label className="block text-xs font-medium text-slate-700">GPS site photo (required when visitor is marked visited)
+                        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={event => handleSitePhoto(event.target.files?.[0])} className="mt-1.5 block w-full text-xs text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-blue-700" />
+                      </label>
+                      {gpsPosition && <p className="text-xs text-green-700">GPS attached: {gpsPosition.latitude.toFixed(5)}, {gpsPosition.longitude.toFixed(5)}</p>}
+                      <p className="text-[11px] text-slate-500">If the visitor did not attend, use “Mark No-show” below.</p>
+                    </div>}
+                    {completeError && <p role="alert" className="text-xs text-red-600">{completeError}</p>}
                     <div className="flex justify-end gap-2 mt-1">
                       <button
                         onClick={() => setCompleteActiveId(null)}
@@ -307,6 +355,11 @@ export default function FollowUpsList({
                           'Complete'
                         )}
                       </button>
+                      {item.type === 'site_visit' && <button
+                        onClick={() => handleComplete(item.id, 'no_show')}
+                        disabled={currentLoading === 'completing'}
+                        className="px-3 py-1.5 rounded-lg text-xs border border-amber-300 bg-amber-50 text-amber-800 font-semibold hover:bg-amber-100 disabled:opacity-50"
+                      >Mark No-show</button>}
                     </div>
                   </div>
                 )}

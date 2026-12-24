@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, Loader2 } from 'lucide-react'
 import { updateLeadStatusAction } from '@/modules/leads/actions'
@@ -26,34 +26,56 @@ export default function LeadStatusUpdater({
 }) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
+  const [selectedStatus, setSelectedStatus] = useState(currentStatus)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    setSelectedStatus(currentStatus)
+  }, [currentStatus])
 
   const handleChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newStatus = e.target.value
-    if (newStatus === currentStatus) return
+    if (newStatus === selectedStatus) return
+    const previousStatus = selectedStatus
+    setSelectedStatus(newStatus)
+    setErrorMessage(null)
     setLoading(true)
-    await updateLeadStatusAction({ id: leadId, status: newStatus as never })
-    router.refresh()
-    setLoading(false)
+    try {
+      const result = await updateLeadStatusAction({ id: leadId, status: newStatus as never })
+      if (!result.success) {
+        setSelectedStatus(previousStatus)
+        setErrorMessage(result.error)
+        return
+      }
+      router.refresh()
+    } catch {
+      setSelectedStatus(previousStatus)
+      setErrorMessage('Could not update the lead status. Please try again.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
-    <div className="relative flex h-10 items-center">
-      {loading ? (
-        <Loader2 className="w-4 h-4 text-slate-500 animate-spin" />
-      ) : (
-        <>
-          <select
-            defaultValue={currentStatus}
-            onChange={handleChange}
-            className="h-10 appearance-none rounded-lg border border-slate-200 bg-white px-3 pr-9 text-xs text-slate-700 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-          >
-            {STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>{s.label}</option>
-            ))}
-          </select>
+    <div className="flex flex-col items-start">
+      <div className="relative flex h-10 items-center">
+        <select
+          value={selectedStatus}
+          disabled={loading}
+          onChange={handleChange}
+          className="h-10 appearance-none rounded-lg border border-slate-200 bg-white px-3 pr-9 text-xs text-slate-700 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:cursor-wait disabled:opacity-70"
+        >
+          {STATUSES.map((s) => (
+            <option key={s.value} value={s.value}>{s.label}</option>
+          ))}
+        </select>
+        {loading ? (
+          <Loader2 className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-slate-500" />
+        ) : (
           <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-        </>
-      )}
+        )}
+      </div>
+      {errorMessage && <p role="alert" className="mt-1 max-w-56 text-xs text-rose-700">{errorMessage}</p>}
     </div>
   )
 }

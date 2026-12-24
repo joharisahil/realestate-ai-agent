@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { analyzeCallTranscript } from '@/services/ai/analysis.service'
 import { transcribeRecording } from '@/services/ai/transcription.service'
+import { createFollowupSuggestionHash } from '@/services/ai/followup-suggestion.service'
 import {
   checkLifecycleTriggerForLead,
   ensureInitialLifecycle,
@@ -75,8 +76,38 @@ export async function POST(request: NextRequest) {
       console.error('Could not apply lifecycle transition to call; continuing AI processing:', lifecycleError)
     }
 
-    const transcript = await transcribeRecording(call.recording_url)
-    const analysis = await analyzeCallTranscript(transcript)
+    let transcript: string
+    let analysis: Awaited<ReturnType<typeof analyzeCallTranscript>>
+    try {
+      transcript = await transcribeRecording(call.recording_url, call.id)
+      analysis = await analyzeCallTranscript(transcript)
+    } catch (processingError) {
+      console.error('Call transcription or AI analysis failed:', processingError)
+
+      const { error: failedCallUpdateError } = await admin.from('calls')
+        .update({ ai_insights: { error: 'Transcription failed. Please retry.' } } as never)
+        .eq('id', call.id)
+      if (failedCallUpdateError) {
+        console.error('Could not save AI processing failure to call:', failedCallUpdateError)
+      }
+
+      const reason = processingError instanceof Error ? processingError.message : 'Unknown AI processing error.'
+      const { error: failedActivityError } = await admin.from('lead_activities').insert({
+        lead_id: call.lead_id,
+        organization_id: call.organization_id,
+        lifecycle_id: lifecycleId,
+        performed_by: call.agent_id,
+        type: 'note',
+        title: 'AI analysis failed. Please retry manually.',
+        body: reason,
+        metadata: { call_id: call.id, ai_processing_failed: true },
+      } as never)
+      if (failedActivityError) {
+        console.error('Could not log AI processing failure to lead timeline:', failedActivityError)
+      }
+
+      return NextResponse.json({ success: false, error: 'Transcription failed. Please retry.' }, { status: 200 })
+    }
 
     if (analysis.referral?.phone) {
       const { data: originalLead, error: originalLeadError } = await admin.from('leads')
@@ -118,6 +149,45 @@ export async function POST(request: NextRequest) {
       .update({ transcript, ai_insights: analysis, referral: analysis.referral, lifecycle_id: lifecycleId } as never)
       .eq('id', call.id)
     if (updateError) throw updateError
+
+    try {
+      const { data: pendingFollowups, error: followupsError } = await (admin as any).from('followups')
+        .select('id, notes, due_at, ai_suggestion_hash')
+        .eq('lead_id', call.lead_id)
+        .eq('organization_id', call.organization_id)
+        .eq('status', 'pending')
+      if (followupsError) throw followupsError
+
+      for (const followup of pendingFollowups ?? []) {
+        const suggestionHash = createFollowupSuggestionHash(followup.notes, followup.due_at, analysis.summary)
+        if (suggestionHash === followup.ai_suggestion_hash) continue
+
+        try {
+          const suggestionResponse = await fetch(`${new URL(request.url).origin}/api/ai/suggest-followup-action`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${cronSecret}`,
+            },
+            body: JSON.stringify({
+              followupId: followup.id,
+              lastCallId: call.id,
+              organizationId: call.organization_id,
+            }),
+            signal: AbortSignal.timeout(25_000),
+            cache: 'no-store',
+          })
+          if (!suggestionResponse.ok) {
+            console.error('Could not cache follow-up AI suggestion:', followup.id, await suggestionResponse.text())
+          }
+        } catch (suggestionError) {
+          console.error('Could not request follow-up AI suggestion:', followup.id, suggestionError)
+        }
+      }
+    } catch (followupSuggestionError) {
+      // Suggestion caching is secondary to the completed call analysis.
+      console.error('Could not update pending follow-up AI suggestions:', followupSuggestionError)
+    }
 
     const { error: activityError } = await admin
       .from('lead_activities')

@@ -134,6 +134,46 @@ async function handleInbound(request: NextRequest) {
   } as never)
   if (inboundActivityError) console.error('[ainvox-inbound] Could not log inbound call activity:', inboundActivityError)
 
+  // Cancel an open queued item for this caller, including one the dispatcher has
+  // claimed but has not yet started dialing. Existing follow-ups remain untouched.
+  const { data: openQueueItems, error: queueLookupError } = await admin.from('call_queue')
+    .select('id')
+    .eq('organization_id', organization.id)
+    .eq('lead_id', lead.id)
+    .in('status', ['pending', 'processing']) as {
+      data: Array<{ id: string }> | null
+      error: unknown
+    }
+  if (queueLookupError) {
+    console.error('[ainvox-inbound] Could not check for queued lead:', queueLookupError)
+  } else if (openQueueItems?.length) {
+    const queueIds = openQueueItems.map(item => item.id)
+    const { data: removedQueueItems, error: queueUpdateError } = await admin.from('call_queue')
+      .update({ status: 'completed' } as never)
+      .eq('organization_id', organization.id)
+      .eq('lead_id', lead.id)
+      .in('id', queueIds)
+      .in('status', ['pending', 'processing'])
+      .select('id') as { data: Array<{ id: string }> | null; error: unknown }
+
+    if (queueUpdateError) {
+      console.error('[ainvox-inbound] Could not remove caller from the call queue:', queueUpdateError)
+    } else if (removedQueueItems?.length) {
+      const { error: queueActivityError } = await admin.from('lead_activities').insert({
+        lead_id: lead.id,
+        organization_id: organization.id,
+        lifecycle_id: lifecycleId,
+        performed_by: null,
+        type: 'note',
+        title: 'Client called inbound. Removed from call queue.',
+        body: 'Removed from queue because client called inbound.',
+        metadata: { queue_ids: removedQueueItems.map(item => item.id), reason: 'inbound_call' },
+      } as never)
+      if (queueActivityError) console.error('[ainvox-inbound] Could not log call queue removal:', queueActivityError)
+      console.log('[ainvox-inbound] Removed inbound caller from call queue:', { leadId: lead.id, queueIds: removedQueueItems.map(item => item.id) })
+    }
+  }
+
   const busyCallStatuses = ['initiated', 'ringing', 'answered', 'in-progress']
   const { data: busyCalls, error: busyError } = await admin.from('calls')
     .select('agent_id').eq('organization_id', organization.id).in('status', busyCallStatuses).not('agent_id', 'is', null) as {
@@ -240,15 +280,15 @@ async function handleInbound(request: NextRequest) {
   } catch (error) {
     console.error('[ainvox-inbound] Could not enqueue inbound lead:', error)
   }
-  if (appUrl) {
-    const bookingLink = `${appUrl}/book-call?token=${encodeURIComponent(token)}`
-    const welcome = await sendInboundWelcomeWhatsApp(
-      lead.phone || callerPhone,
-      organization.settings?.office_map_url || organization.settings?.office_address || null,
-      bookingLink
-    )
-    if (!welcome.success) console.error('[ainvox-inbound] WhatsApp welcome failed:', welcome.error)
-  }
+  const bookingLink = appUrl
+    ? `${appUrl}/book-call?token=${encodeURIComponent(token)}`
+    : 'reply to this message to arrange a callback'
+  const welcome = await sendInboundWelcomeWhatsApp(
+    lead.phone || callerPhone,
+    organization.settings?.office_map_url || organization.settings?.office_address || null,
+    bookingLink
+  )
+  if (!welcome.success) console.error('[ainvox-inbound] WhatsApp welcome failed:', welcome.error)
 
   const busyMessageUrl = process.env.AINVOX_BUSY_MESSAGE_URL
   if (busyMessageUrl && /^https:\/\//i.test(busyMessageUrl) && appUrl) {

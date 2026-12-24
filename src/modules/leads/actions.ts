@@ -19,6 +19,7 @@ import {
 import type { ActionResult } from '@/types'
 import { findMatchingProperties } from '@/services/ai/matching.service'
 import { sendPropertyWhatsAppMessage, sendWhatsAppTextMessage } from '@/services/whatsapp/whatsapp.service'
+import { revertLeadStatusAfterSiteVisitCancellation } from '@/services/site-visit-status.service'
 import { z } from 'zod'
 
 const aiRequirementsOverrideSchema = z.object({
@@ -44,6 +45,14 @@ function getPropertyMicrositeUrl(token: string) {
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '')
   if (!baseUrl) throw new Error('NEXT_PUBLIC_APP_URL must be configured to create trackable property links.')
   return `${baseUrl}/p/${token}`
+}
+
+async function hasPendingSiteVisit(supabase: any, leadId: string, organizationId: string) {
+  const { data, error } = await supabase.from('followups').select('id')
+    .eq('lead_id', leadId).eq('organization_id', organizationId)
+    .eq('type', 'site_visit').eq('status', 'pending').limit(1).maybeSingle()
+  if (error) throw error
+  return Boolean(data)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -90,6 +99,9 @@ export async function updateLeadStatus(leadId: string, newStatus: string): Promi
 
     if (lookupError) throw lookupError
     if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+    if (parsed.data.status === 'site_visit_scheduled' && !(await hasPendingSiteVisit(ctx.supabase, parsed.data.id, ctx.profile.organization_id))) {
+      return { success: false, error: 'Please schedule a site visit follow-up before setting this status.' }
+    }
 
     const { error: updateError } = await ctx.supabase
       .from('leads')
@@ -283,6 +295,9 @@ export async function approveAiAnalysis(
 
     if (leadLookupError) throw leadLookupError
     if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+    if (parsedStatus.data === 'site_visit_scheduled' && !(await hasPendingSiteVisit(ctx.supabase, lead.id, ctx.profile.organization_id))) {
+      return { success: false, error: 'Please schedule a site visit follow-up before setting this status.' }
+    }
 
     const { data: agent, error: agentError } = await ctx.supabase
       .from('profiles')
@@ -368,14 +383,32 @@ export async function getPropertyMatchesForLead(leadId: string) {
 
 const followupTypeSchema = z.enum(['call', 'whatsapp', 'email', 'site_visit', 'reminder'])
 
+export async function getWhatsAppFollowupTemplates(): Promise<ActionResult<Array<{ id: string; name: string; category: string | null }>>> {
+  try {
+    const ctx = await getContext()
+    if (!ctx) return { success: false, error: 'Not authenticated.' }
+
+    const { data, error } = await (ctx.supabase as any).from('whatsapp_templates')
+      .select('id, name, category')
+      .eq('organization_id', ctx.profile.organization_id)
+      .order('name', { ascending: true }) as { data: Array<{ id: string; name: string; category: string | null }> | null; error: unknown }
+    if (error) throw error
+    return { success: true, data: data ?? [] }
+  } catch (error) {
+    console.error('Failed to load WhatsApp follow-up templates:', error)
+    return { success: false, error: 'Could not load WhatsApp templates.' }
+  }
+}
+
 export async function createFollowup(
   leadId: string,
   type: string,
   dueDate: string,
   notes: string,
   newStatus: string,
-  propertyId?: string
-): Promise<ActionResult<{ id: string }>> {
+  propertyId?: string,
+  duplicateBehavior?: 'replace' | 'keep'
+): Promise<ActionResult<{ id: string }> | { success: false; error: string; warning: true; existingDueAt: string }> {
   const parsed = z.object({
     leadId: z.string().uuid(),
     type: followupTypeSchema,
@@ -410,6 +443,38 @@ export async function createFollowup(
         if (!property) return { success: false, error: 'Selected property was not found in your organization.' }
       }
 
+    const scheduled = new Date(parsed.data.dueDate)
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(scheduled)
+    const nextDay = new Date(`${day}T00:00:00Z`)
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1)
+    const nextDayKey = nextDay.toISOString().slice(0, 10)
+    const dayStart = new Date(`${day}T00:00:00+05:30`).toISOString()
+    const dayEnd = new Date(`${nextDayKey}T00:00:00+05:30`).toISOString()
+    const { data: duplicateFollowups, error: duplicateError } = await (ctx.supabase as any).from('followups')
+      .select('id, due_at, type').eq('organization_id', ctx.profile.organization_id).eq('lead_id', lead.id)
+      .eq('status', 'pending').gte('due_at', dayStart).lt('due_at', dayEnd)
+      .order('due_at', { ascending: true }) as { data: Array<{ id: string; due_at: string }> | null; error: unknown }
+    if (duplicateError) throw duplicateError
+    if (duplicateFollowups?.length && !duplicateBehavior) {
+      const existing = duplicateFollowups[0]
+      return {
+        success: false,
+        error: `You already have a pending follow-up at ${new Date(existing.due_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}. Replace it or keep both?`,
+        warning: true,
+        existingDueAt: existing.due_at,
+      }
+    }
+    let replacedSiteVisit = false
+    if (duplicateFollowups?.length && duplicateBehavior === 'replace') {
+      const { error: replaceError } = await (ctx.supabase as any).from('followups').update({ status: 'cancelled', resolution_required: false })
+        .eq('organization_id', ctx.profile.organization_id).eq('lead_id', lead.id).eq('status', 'pending')
+        .gte('due_at', dayStart).lt('due_at', dayEnd)
+      if (replaceError) throw replaceError
+      replacedSiteVisit = duplicateFollowups.some((item: { id: string; type?: string }) => item.type === 'site_visit')
+      await (ctx.supabase as any).from('call_queue').update({ status: 'failed' })
+        .eq('organization_id', ctx.profile.organization_id).in('related_followup_id', duplicateFollowups.map(item => item.id)).eq('status', 'pending')
+    }
+
     const dbType = parsed.data.type === 'reminder' ? 'other' : parsed.data.type
     const { data: followup, error: insertError } = await ctx.supabase.from('followups')
       .insert({
@@ -424,6 +489,18 @@ export async function createFollowup(
       } as never).select('id').single() as { data: { id: string } | null; error: unknown }
     if (insertError || !followup) throw insertError ?? new Error('Follow-up was not created.')
 
+    if (replacedSiteVisit && parsed.data.type !== 'site_visit') {
+      await revertLeadStatusAfterSiteVisitCancellation(createAdminClient(), lead.id, ctx.profile.organization_id, ctx.profile.id)
+    }
+
+    if (parsed.data.type === 'call') {
+      await enqueueLead(lead.id, false, ctx.profile.organization_id, {
+        relatedFollowupId: followup.id,
+        scheduledAt: parsed.data.dueDate,
+        notifyAfterHours: false,
+      })
+    }
+
     const { data: nextFollowup, error: nextError } = await ctx.supabase.from('followups')
       .select('due_at').eq('lead_id', lead.id).eq('organization_id', ctx.profile.organization_id)
       .eq('status', 'pending').order('due_at', { ascending: true }).limit(1).maybeSingle() as {
@@ -431,8 +508,16 @@ export async function createFollowup(
       }
     if (nextError) throw nextError
 
+    const effectiveStatus = parsed.data.type === 'site_visit'
+      ? 'site_visit_scheduled'
+      : parsed.data.newStatus === 'site_visit_scheduled'
+        ? (lead.status === 'site_visit_scheduled' && !(await hasPendingSiteVisit(ctx.supabase, lead.id, ctx.profile.organization_id))
+            ? 'interested'
+            : lead.status)
+        : parsed.data.newStatus
+
     const { error: updateError } = await ctx.supabase.from('leads')
-      .update({ status: parsed.data.newStatus, next_follow_up: nextFollowup?.due_at ?? null } as never)
+      .update({ status: effectiveStatus, next_follow_up: nextFollowup?.due_at ?? null } as never)
       .eq('id', lead.id).eq('organization_id', ctx.profile.organization_id)
     if (updateError) throw updateError
 
@@ -445,13 +530,10 @@ export async function createFollowup(
       type: 'follow_up_set',
       title: `Follow-up scheduled via ${displayType} for ${when}`,
       body: parsed.data.notes.trim() || null,
-      metadata: { followup_id: followup.id, type: dbType, due_at: parsed.data.dueDate, status: parsed.data.newStatus },
+      metadata: { followup_id: followup.id, type: dbType, due_at: parsed.data.dueDate, status: effectiveStatus },
     } as never)
     if (activityError) console.error('Follow-up saved but timeline activity failed:', activityError)
 
-    revalidatePath('/followups')
-    revalidatePath('/leads')
-    revalidatePath(`/leads/${lead.id}`)
     return { success: true, data: { id: followup.id }, message: 'Follow-up scheduled and lead status updated.' }
   } catch (error) {
     console.error('Failed to create follow-up:', error)
@@ -494,6 +576,10 @@ export async function sendPropertiesToLead(
 
     const trackingTokens = new Map(properties.map((property) => [property.id, randomUUID()]))
     const propertyUrls = new Map(Array.from(trackingTokens, ([propertyId, token]) => [propertyId, getPropertyMicrositeUrl(token)]))
+    for (const [propertyId, trackingToken] of trackingTokens) {
+      console.log('📱 [WhatsApp] Generated token:', trackingToken)
+      console.log('📱 [WhatsApp] Property URL:', propertyUrls.get(propertyId))
+    }
 
     const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
     const { data: recentActivities, error: activityLookupError } = await ctx.supabase.from('lead_activities')
@@ -611,6 +697,8 @@ export async function sendPropertyToLead(
 
     const trackingToken = randomUUID()
     const propertyUrl = getPropertyMicrositeUrl(trackingToken)
+    console.log('📱 [WhatsApp] Generated token:', trackingToken)
+    console.log('📱 [WhatsApp] Property URL:', propertyUrl)
 
     const result = await sendPropertyWhatsAppMessage(lead.phone, {
       title: property.title,
@@ -1088,12 +1176,18 @@ export async function updateLeadStatusAction(
     .from('leads')
     .select('status')
     .eq('id', parsed.data.id)
+    .eq('organization_id', ctx.profile.organization_id)
     .single() as { data: { status: string } | null }
+
+  if (parsed.data.status === 'site_visit_scheduled' && !(await hasPendingSiteVisit(ctx.supabase, parsed.data.id, ctx.profile.organization_id))) {
+    return { success: false, error: 'Please schedule a site visit follow-up before setting this status.' }
+  }
 
   const { error } = await ctx.supabase
     .from('leads')
     .update({ status: parsed.data.status } as never)
     .eq('id', parsed.data.id)
+    .eq('organization_id', ctx.profile.organization_id)
 
   if (error) return { success: false, error: 'Failed to update status' }
 
@@ -1107,8 +1201,6 @@ export async function updateLeadStatusAction(
     body: `Previous status: ${oldLead?.status ?? 'unknown'}`,
   } as never)
 
-  revalidatePath('/leads')
-  revalidatePath(`/leads/${parsed.data.id}`)
   return { success: true, data: undefined }
 }
 
@@ -1133,7 +1225,6 @@ export async function addLeadNoteAction(input: AddLeadNoteInput): Promise<Action
 
   if (error) return { success: false, error: 'Failed to add note' }
 
-  revalidatePath(`/leads/${parsed.data.lead_id}`)
   return { success: true, data: undefined, message: 'Note added' }
 }
 

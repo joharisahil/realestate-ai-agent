@@ -294,7 +294,7 @@ export interface Database {
           organization_id: string
           lead_id: string
           priority: number
-          status: 'pending' | 'processing' | 'completed' | 'failed'
+          status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
           scheduled_at: string
           attempts: number
           retry_chain_id: string | null
@@ -306,7 +306,7 @@ export interface Database {
           organization_id: string
           lead_id: string
           priority?: number
-          status?: 'pending' | 'processing' | 'completed' | 'failed'
+          status?: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
           scheduled_at?: string
           attempts?: number
           retry_chain_id?: string | null
@@ -318,7 +318,7 @@ export interface Database {
           organization_id?: string
           lead_id?: string
           priority?: number
-          status?: 'pending' | 'processing' | 'completed' | 'failed'
+          status?: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
           scheduled_at?: string
           attempts?: number
           retry_chain_id?: string | null
@@ -541,6 +541,12 @@ export interface Database {
           last_attempt_at: string | null
           reminder_sent: boolean
           property_id: string | null
+          missed_at: string | null
+          missed_reason: string | null
+          ai_suggested_action: string | null
+          ai_suggestion_reason: string | null
+          ai_suggestion_hash: string | null
+          ai_suggestion_computed_at: string | null
         }
         Insert: {
           id?: string
@@ -559,6 +565,12 @@ export interface Database {
           last_attempt_at?: string | null
           reminder_sent?: boolean
           property_id?: string | null
+          missed_at?: string | null
+          missed_reason?: string | null
+          ai_suggested_action?: string | null
+          ai_suggestion_reason?: string | null
+          ai_suggestion_hash?: string | null
+          ai_suggestion_computed_at?: string | null
         }
         Update: {
           id?: string
@@ -577,6 +589,12 @@ export interface Database {
           last_attempt_at?: string | null
           reminder_sent?: boolean
           property_id?: string | null
+          missed_at?: string | null
+          missed_reason?: string | null
+          ai_suggested_action?: string | null
+          ai_suggestion_reason?: string | null
+          ai_suggestion_hash?: string | null
+          ai_suggestion_computed_at?: string | null
         }
       }
       attendance: {

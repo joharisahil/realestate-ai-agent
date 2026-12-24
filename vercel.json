@@ -5,8 +5,20 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/process-whatsapp-followups",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/process-missed-followups",
+      "schedule": "0 * * * *"
+    },
+    {
       "path": "/api/cron/send-visit-reminders",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/process-site-visit-noshows",
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/process-call-queue",

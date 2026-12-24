@@ -21,6 +21,13 @@ const ALWAYS_PUBLIC_PREFIXES = [
   '/manifest.json',
 ]
 
+function preventAuthenticatedPageCaching(response: NextResponse) {
+  response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+  response.headers.set('Pragma', 'no-cache')
+  response.headers.set('Expires', '0')
+  return response
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -71,35 +78,55 @@ export async function middleware(request: NextRequest) {
   // Redirect authenticated users away from auth pages
   if (user && isPublicRoute) {
     const homeUrl = request.nextUrl.clone()
-    homeUrl.pathname = '/'
-    return NextResponse.redirect(homeUrl)
+    const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle() as {
+      data: { role: string | null } | null
+    }
+    homeUrl.pathname = profile?.role?.toLowerCase() === 'receptionist' ? '/reception' : '/dashboard'
+    homeUrl.search = ''
+    return preventAuthenticatedPageCaching(NextResponse.redirect(homeUrl))
   }
 
-  // Resolve the organization role on each authenticated request so route
-  // permissions take effect immediately after an administrator changes them.
-  if (user && (pathname === '/leads' || pathname.startsWith('/leads/') || pathname === '/reception' || pathname.startsWith('/reception/'))) {
+  // Resolve profile role and permissions on authenticated app routes. This keeps
+  // sidebar and direct URL access in sync after an administrator changes a role.
+  if (user && !pathname.startsWith('/api/')) {
     const { data: profile } = await supabase
       .from('profiles')
-      .select('roles(permissions)')
+      .select('role, roles(permissions)')
       .eq('id', user.id)
-      .single() as { data: { roles: { permissions: Record<string, boolean> } | null } | null }
+      .single() as { data: { role: string | null; roles: { permissions: Record<string, boolean> } | null } | null }
+
+    const isReceptionist = profile?.role?.toLowerCase() === 'receptionist'
+    const isReceptionRoute = pathname === '/reception' || pathname.startsWith('/reception/')
+    const isSettingsRoute = pathname === '/settings' || pathname.startsWith('/settings/')
+    if (isReceptionist && !isReceptionRoute && !isSettingsRoute) {
+      const deniedUrl = request.nextUrl.clone()
+      deniedUrl.pathname = '/reception'
+      deniedUrl.search = ''
+      const redirectResponse = NextResponse.redirect(deniedUrl)
+      supabaseResponse.cookies.getAll().forEach((cookie) => redirectResponse.cookies.set(cookie))
+      return preventAuthenticatedPageCaching(redirectResponse)
+    }
 
     const permissions = profile?.roles?.permissions
-    const allowed = pathname === '/leads' || pathname.startsWith('/leads/')
+    const isLeadRoute = pathname === '/leads' || pathname.startsWith('/leads/')
+    const isReceptionPage = pathname === '/reception' || pathname.startsWith('/reception/')
+    const allowed = isLeadRoute
       ? permissions?.can_view_leads === true
-      : permissions?.can_view_reception === true
+      : isReceptionPage
+        ? isReceptionist || permissions?.can_view_reception === true
+        : true
 
-    if (!allowed) {
+    if ((isLeadRoute || isReceptionPage) && !allowed) {
       const deniedUrl = request.nextUrl.clone()
       deniedUrl.pathname = '/dashboard'
       deniedUrl.searchParams.set('access', 'denied')
       const redirectResponse = NextResponse.redirect(deniedUrl)
       supabaseResponse.cookies.getAll().forEach((cookie) => redirectResponse.cookies.set(cookie))
-      return redirectResponse
+      return preventAuthenticatedPageCaching(redirectResponse)
     }
   }
 
-  return supabaseResponse
+  return user ? preventAuthenticatedPageCaching(supabaseResponse) : supabaseResponse
 }
 
 export const config = {

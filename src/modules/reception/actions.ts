@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
-import { createAdminClient } from '@/lib/supabase/admin'
 import { createLeadSchema, type CreateLeadInput } from '@/modules/leads/schemas'
 import { LeadAssignmentService } from '@/services/lead-assignment.service'
 import { CallService } from '@/services/call.service'
@@ -10,6 +9,106 @@ import { enqueueLead } from '@/services/queue.service'
 import type { ActionResult } from '@/types'
 
 export type WalkInActionType = 'lead_only' | 'auto_call'
+
+type VisitorStatusInput = { id?: string; leadId: string; followupId?: string | null; agentId?: string | null }
+
+async function getReceptionActionContext() {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'You must be signed in to update visitor status.' as const }
+  const { data: profile } = await supabase.from('profiles').select('id, organization_id, role_id').eq('id', user.id).maybeSingle() as {
+    data: { id: string; organization_id: string; role_id: string | null } | null
+  }
+  if (!profile) return { error: 'Your user profile could not be found.' as const }
+  const { data: role } = profile.role_id
+    ? await supabase.from('roles').select('permissions').eq('id', profile.role_id).maybeSingle() as { data: { permissions: Record<string, boolean> } | null }
+    : { data: null }
+  if (!role?.permissions?.can_view_reception) return { error: 'You do not have permission to update visitor status.' as const }
+  return { supabase, profile }
+}
+
+async function updateVisitorStatus(input: VisitorStatusInput, status: 'visited' | 'no_show') {
+  if (!input?.leadId) return { success: false as const, error: 'A lead is required.' }
+  const context = await getReceptionActionContext()
+  if ('error' in context) return { success: false as const, error: context.error }
+  const { supabase, profile } = context
+  const admin = supabase as any
+  const { data: lead } = await supabase.from('leads').select('id')
+    .eq('id', input.leadId).eq('organization_id', profile.organization_id).maybeSingle()
+  if (!lead) return { success: false as const, error: 'Lead not found in your organization.' }
+
+  let visitorLogId: string | undefined
+  if (input.id) {
+    const { data: visitor } = await admin.from('visitor_logs').select('id')
+      .eq('id', input.id).eq('lead_id', input.leadId).eq('organization_id', profile.organization_id).eq('status', 'expected').maybeSingle()
+    if (!visitor) return { success: false as const, error: 'This visitor was already checked in or marked as no-show.' }
+    const { data: updatedRows, error: updateError } = await admin.from('visitor_logs').update({
+      status,
+      ...(status === 'visited' ? { check_in_time: new Date().toISOString() } : {}),
+    }).eq('id', input.id).eq('organization_id', profile.organization_id).eq('status', 'expected').select('id')
+    if (updateError) {
+      console.error('Failed to update visitor log:', updateError)
+      return { success: false as const, error: 'Could not update the visitor record.' }
+    }
+    visitorLogId = updatedRows?.[0]?.id
+    if (!visitorLogId) return { success: false as const, error: 'This visitor was already checked in or marked as no-show.' }
+  }
+
+  if (!visitorLogId) {
+    // Expected visitors sourced from followups may not have a visitor_logs row yet.
+    const { data: assignedAgent } = input.agentId
+      ? await supabase.from('profiles').select('id').eq('id', input.agentId).eq('organization_id', profile.organization_id).maybeSingle()
+      : { data: null }
+    const insertPayload: Record<string, unknown> = {
+      organization_id: profile.organization_id,
+      lead_id: input.leadId,
+      status,
+      ...(assignedAgent ? { agent_id: assignedAgent.id } : {}),
+      ...(status === 'visited' ? { check_in_time: new Date().toISOString() } : {}),
+    }
+    let { data: inserted, error: insertError } = await admin.from('visitor_logs').insert(insertPayload).select('id').single()
+    if (insertError && assignedAgent && /column .*agent_id|agent_id.*does not exist|PGRST204/i.test(insertError.message || '')) {
+      const { data: fallbackInserted, error: fallbackError } = await admin.from('visitor_logs').insert({
+        organization_id: profile.organization_id,
+        lead_id: input.leadId,
+        status,
+        ...(status === 'visited' ? { check_in_time: new Date().toISOString() } : {}),
+      }).select('id').single()
+      inserted = fallbackInserted
+      insertError = fallbackError
+    }
+    if (insertError) {
+      console.error('Failed to create visitor log:', insertError)
+      return { success: false as const, error: 'Could not create a visitor record for this scheduled visit.' }
+    }
+    visitorLogId = inserted?.id
+  }
+
+  const title = status === 'visited' ? 'Visitor marked as visited' : 'Visitor marked as no-show'
+  const { error: activityError } = await supabase.from('lead_activities').insert({
+    lead_id: input.leadId,
+    organization_id: profile.organization_id,
+    performed_by: profile.id,
+    type: 'site_visit',
+    title,
+    body: status === 'visited' ? 'Reception checked in the client.' : 'Reception marked the scheduled visit as a no-show.',
+    metadata: { visitor_log_id: visitorLogId, followup_id: input.followupId || null, status },
+  } as never)
+  if (activityError) console.error('Visitor status updated, but activity logging failed:', activityError)
+
+  revalidatePath('/reception')
+  revalidatePath('/followups')
+  revalidatePath(`/leads/${input.leadId}`)
+  return { success: true as const, message: title }
+}
+
+export async function markVisitorVisited(input: VisitorStatusInput) {
+  return updateVisitorStatus(input, 'visited')
+}
+
+export async function markVisitorNoShow(input: VisitorStatusInput) {
+  return updateVisitorStatus(input, 'no_show')
+}
 
 export async function createWalkInLead(
   input: CreateLeadInput,

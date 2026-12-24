@@ -25,6 +25,8 @@ export interface EnqueueCallOptions {
   isPriority?: boolean
   retryChainId?: string | null
   excludedAgentIds?: string[]
+  relatedFollowupId?: string | null
+  scheduledAt?: string | Date
   notifyAfterHours?: boolean
 }
 
@@ -173,7 +175,15 @@ export async function enqueueLead(
   const admin = createAdminClient()
   const settings = await getOrganizationCallSettings(organizationId)
   const now = new Date()
-  const { scheduledAt, delayed } = getNextCallWindow(now, settings)
+  const nextCallWindow = getNextCallWindow(now, settings)
+  const requestedSchedule = options.scheduledAt
+    ? new Date(options.scheduledAt instanceof Date ? options.scheduledAt.getTime() : options.scheduledAt)
+    : null
+  if (requestedSchedule && Number.isNaN(requestedSchedule.getTime())) {
+    throw new Error('The requested call queue time is invalid.')
+  }
+  const scheduledAt = requestedSchedule ?? nextCallWindow.scheduledAt
+  const delayed = scheduledAt.getTime() > now.getTime()
   const afterHours = isOutsideBusinessHours(now, settings)
   const priority = isPriority ? 1 : 0
   console.log('[call_queue.enqueueLead] Enqueue request:', { leadId, organizationId, priority, isPriority })
@@ -186,13 +196,23 @@ export async function enqueueLead(
     }
   if (existingError) throw existingError
   if (existing) {
+    const existingUpdate: Record<string, unknown> = {}
+    if (options.relatedFollowupId) existingUpdate.related_followup_id = options.relatedFollowupId
+    if (options.scheduledAt && existing.status === 'pending') existingUpdate.scheduled_at = scheduledAt.toISOString()
+    if (Object.keys(existingUpdate).length) {
+      const { error: followupLinkError } = await admin.from('call_queue')
+        .update(existingUpdate as never)
+        .eq('id', existing.id).eq('organization_id', organizationId)
+      if (followupLinkError) throw followupLinkError
+    }
     if (existing.status === 'pending' && priority > existing.priority) {
       const { error: priorityUpdateError } = await admin.from('call_queue').update({ priority } as never)
         .eq('id', existing.id).eq('status', 'pending')
       if (priorityUpdateError) throw priorityUpdateError
       console.log('[call_queue.enqueueLead] Promoted pending queue item:', { leadId, queueId: existing.id, priority })
     }
-    return { id: existing.id, scheduledAt: existing.scheduled_at, delayed: new Date(existing.scheduled_at) > now, alreadyQueued: true }
+    const actualSchedule = existing.status === 'pending' && options.scheduledAt ? scheduledAt.toISOString() : existing.scheduled_at
+    return { id: existing.id, scheduledAt: actualSchedule, delayed: new Date(actualSchedule) > now, alreadyQueued: true }
   }
 
   const { data: queued, error } = await admin.from('call_queue').insert({
@@ -204,6 +224,7 @@ export async function enqueueLead(
     attempts: options.callAttempt || 0,
     retry_chain_id: options.retryChainId || null,
     excluded_agent_ids: Array.from(new Set(options.excludedAgentIds || [])),
+    related_followup_id: options.relatedFollowupId || null,
   } as never).select('id, scheduled_at').single() as {
     data: { id: string; scheduled_at: string } | null
     error: { code?: string; message: string } | null

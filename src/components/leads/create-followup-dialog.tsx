@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { X, Loader2, Calendar, Phone, MessageSquare, Mail, Eye, Info } from 'lucide-react'
 import { createFollowUpAction } from '@/modules/followups/actions'
+import { usePendingActionsGuard } from '@/components/leads/pending-actions-resolver'
 
 const FOLLOWUP_TYPES = [
   { value: 'call', label: 'Phone Call', icon: Phone, color: 'text-rose-400 bg-rose-500/10' },
@@ -25,6 +26,7 @@ export default function CreateFollowUpDialog({
   onClose: () => void
 }) {
   const router = useRouter()
+  const guard = usePendingActionsGuard()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -46,24 +48,35 @@ export default function CreateFollowUpDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setLoading(true)
-    setError(null)
-
-    const result = await createFollowUpAction({
-      lead_id: leadId,
-      due_at: dueAt,
-      type,
-      property_id: propertyId || null,
-      notes,
+    guard(async () => {
+      setLoading(true)
+      setError(null)
+      let result = await createFollowUpAction({
+        lead_id: leadId,
+        due_at: dueAt,
+        type,
+        property_id: propertyId || null,
+        notes,
+      })
+      if (!result.success && 'warning' in result && result.warning) {
+        const replace = window.confirm(`${result.error}\n\nPress OK to replace the existing follow-up(s), or Cancel to keep both.`)
+        result = await createFollowUpAction({
+          lead_id: leadId,
+          due_at: dueAt,
+          type,
+          property_id: propertyId || null,
+          notes,
+          duplicate_behavior: replace ? 'replace' : 'keep',
+        })
+      }
+      if (result.success) {
+        router.refresh()
+        onClose()
+      } else {
+        setError(result.error || 'Something went wrong')
+        setLoading(false)
+      }
     })
-
-    if (result.success) {
-      router.refresh()
-      onClose()
-    } else {
-      setError(result.error || 'Something went wrong')
-      setLoading(false)
-    }
   }
 
   return (

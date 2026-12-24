@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
-import { ArrowLeft, CalendarClock, Home, MapPin, Sparkles, Target } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CalendarClock, Home, MapPin, Sparkles, Target } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { findMatchingProperties, type MatchedProperty } from '@/services/ai/matching.service'
 import type { CallAnalysis } from '@/services/ai/analysis.service'
@@ -61,14 +61,29 @@ export default async function LeadPreCallPage({ params }: { params: Promise<{ id
     .eq('lead_id', id).eq('organization_id', lead.organization_id)
     .eq('status', 'pending').gte('due_at', new Date().toISOString())
   if (lifecycleId) nextFollowupQuery = nextFollowupQuery.eq('lifecycle_id', lifecycleId)
-  const [callResult, lastFollowupResult, nextFollowupResult] = await Promise.all([
+
+  let inboundActivityQuery = (supabase as any).from('lead_activities').select('id')
+    .eq('lead_id', id).eq('organization_id', lead.organization_id)
+    .eq('type', 'call').like('title', 'Inbound call received from %')
+  let pendingFollowupsQuery = (supabase as any).from('followups')
+    .select('id', { count: 'exact', head: true })
+    .eq('lead_id', id).eq('organization_id', lead.organization_id).eq('status', 'pending')
+  if (lifecycleId) {
+    inboundActivityQuery = inboundActivityQuery.eq('lifecycle_id', lifecycleId)
+    pendingFollowupsQuery = pendingFollowupsQuery.eq('lifecycle_id', lifecycleId)
+  }
+
+  const [callResult, lastFollowupResult, nextFollowupResult, inboundActivityResult, pendingFollowupsResult] = await Promise.all([
     latestCallQuery.order('created_at', { ascending: false }).limit(1).maybeSingle(),
     followupsQuery.order('created_at', { ascending: false }).limit(1).maybeSingle(),
     nextFollowupQuery.order('due_at', { ascending: true }).limit(1).maybeSingle(),
+    inboundActivityQuery.limit(1).maybeSingle(),
+    pendingFollowupsQuery,
   ])
   const call = callResult.data as { id: string; created_at: string; duration: number | null; status: string; recording_url: string | null; ai_insights: CallAnalysis | null; requirements_override: Record<string, unknown> | null } | null
   const lastFollowup = lastFollowupResult.data as { id: string; type: string; status: string; due_at: string; created_at: string; notes: string | null } | null
   const nextFollowup = nextFollowupResult.data as { id: string; type: string; status: string; due_at: string; notes: string | null } | null
+  const showInboundFollowupBanner = Boolean(inboundActivityResult.data && (pendingFollowupsResult.count ?? 0) > 0)
   const requirements = (call?.requirements_override ?? call?.ai_insights?.requirements ?? {
     property_type: lead.interested_in,
     configuration: lead.interested_in,
@@ -93,6 +108,11 @@ export default async function LeadPreCallPage({ params }: { params: Promise<{ id
       </header>
 
       <PreCallActions leadId={lead.id} phone={lead.phone} />
+
+      {showInboundFollowupBanner && <aside role="status" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+        <p className="text-sm font-medium">Client called inbound. Existing follow-up(s) are still pending. Review and complete or reschedule.</p>
+      </aside>}
 
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

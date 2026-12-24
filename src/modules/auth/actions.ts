@@ -99,7 +99,7 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
 // ─────────────────────────────────────────────────────────────────────────────
 // SIGN IN
 // ─────────────────────────────────────────────────────────────────────────────
-export async function signInAction(input: SignInInput): Promise<ActionResult> {
+export async function signInAction(input: SignInInput): Promise<ActionResult<{ role: string | null }>> {
   const parsed = signInSchema.safeParse(input)
   if (!parsed.success) {
     return {
@@ -111,7 +111,7 @@ export async function signInAction(input: SignInInput): Promise<ActionResult> {
 
   const { email, password } = parsed.data
   const supabase = await createClient()
-  const { error } = await supabase.auth.signInWithPassword({ email, password })
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
 
   if (error) {
     if (error.message.includes('Invalid login credentials')) {
@@ -120,7 +120,13 @@ export async function signInAction(input: SignInInput): Promise<ActionResult> {
     return { success: false, error: error.message }
   }
 
-  return { success: true, data: undefined }
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', data.user.id)
+    .maybeSingle() as { data: { role: string | null } | null }
+
+  return { success: true, data: { role: profile?.role ?? null } }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,9 @@
+import { createAdminClient } from '@/lib/supabase/admin'
+
 const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 120_000
+const RECORDING_FETCH_ATTEMPTS = 3
 
 function getAinvoxCredentials() {
   const publicKey = process.env.AINVOX_PUBLIC_KEY
@@ -88,7 +91,60 @@ async function fetchRecording(recordingUrl: string, signal: AbortSignal) {
   }
 }
 
-export async function transcribeRecording(recordingUrl: string): Promise<string> {
+function isNetworkError(error: unknown) {
+  if (error instanceof TypeError) return true
+  const candidate = error as { message?: string; cause?: { code?: string; message?: string } } | null
+  const detail = `${candidate?.message ?? ''} ${candidate?.cause?.code ?? ''} ${candidate?.cause?.message ?? ''}`
+  return /fetch failed|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|socket hang up/i.test(detail)
+}
+
+async function getLatestRecordingUrl(callId: string) {
+  try {
+    const admin = createAdminClient()
+    const { data, error } = await admin.from('calls')
+      .select('recording_url')
+      .eq('id', callId)
+      .maybeSingle() as { data: { recording_url: string | null } | null; error: unknown }
+    if (error) throw error
+    return data?.recording_url ?? null
+  } catch (error) {
+    console.error('[transcription] Could not refresh call recording URL:', { callId, error })
+    return null
+  }
+}
+
+async function fetchRecordingWithRetry(recordingUrl: string, callId: string | undefined, signal: AbortSignal) {
+  let currentUrl = recordingUrl
+  let lastError: unknown
+
+  for (let attempt = 1; attempt <= RECORDING_FETCH_ATTEMPTS; attempt++) {
+    try {
+      return await fetchRecording(currentUrl, signal)
+    } catch (error) {
+      lastError = error
+      console.error(`[transcription] Recording download failed (attempt ${attempt}/${RECORDING_FETCH_ATTEMPTS}):`, error)
+
+      if (signal.aborted) throw new Error('Audio transcription timed out.')
+
+      if (isNetworkError(error) && callId) {
+        const refreshedUrl = await getLatestRecordingUrl(callId)
+        if (refreshedUrl && refreshedUrl !== currentUrl) {
+          console.log('[transcription] Using refreshed recording URL from calls table:', { callId })
+          currentUrl = refreshedUrl
+        }
+      }
+
+      if (attempt < RECORDING_FETCH_ATTEMPTS) {
+        await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** (attempt - 1)))
+      }
+    }
+  }
+
+  const detail = lastError instanceof Error ? lastError.message : 'Unknown recording download error.'
+  throw new Error(`Could not download the Ainvox recording after ${RECORDING_FETCH_ATTEMPTS} attempts: ${detail}`)
+}
+
+export async function transcribeRecording(recordingUrl: string, callId?: string): Promise<string> {
   const apiKey = process.env.GROQ_API_KEY
   if (!apiKey) throw new Error('GROQ_API_KEY is not configured.')
 
@@ -96,7 +152,7 @@ export async function transcribeRecording(recordingUrl: string): Promise<string>
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
 
   try {
-    const { audio, contentType, filename } = await fetchRecording(recordingUrl, controller.signal)
+    const { audio, contentType, filename } = await fetchRecordingWithRetry(recordingUrl, callId, controller.signal)
     if (!audio.byteLength) throw new Error('The recording is empty.')
 
     const extension = filename.match(/\.[a-z0-9]{2,5}$/i)?.[0] || (contentType.includes('wav') ? '.wav' : '.audio')

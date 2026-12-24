@@ -93,6 +93,9 @@ export async function GET(request: NextRequest) {
         const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`
         const message = `Reminder: Today is your visit at *${property.title}*. *${agent.full_name}* will be hosting you for the property visit. Here is the location: ${mapsUrl}.`
 
+        console.log('📱 [WhatsApp Mock] Sending site visit reminder to:', lead.phone)
+        console.log('📱 [WhatsApp Mock] Reminder message:', message)
+        console.log('📱 [WhatsApp Mock] Map URL:', mapsUrl)
         const result = await sendWhatsAppMessage(lead.phone, message, serviceWindowOpen)
         if (!result.success) throw new Error(result.error)
 

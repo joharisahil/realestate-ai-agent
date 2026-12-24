@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import Image from 'next/image'
-import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
 import { MapPin, BedDouble, Bath, Home, UserRound } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -77,7 +76,7 @@ async function getMicrositeData(token: string): Promise<MicrositeData | null> {
 export async function generateMetadata({ params }: PublicPropertyPageProps): Promise<Metadata> {
   const { token } = await params
   const data = await getMicrositeData(token)
-  if (!data) return { title: 'Property details' }
+  if (!data) return { title: 'Property link not found' }
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://estateflow.example'
   const pageUrl = `${baseUrl.replace(/\/+$/, '')}/p/${token}`
   return {
@@ -98,7 +97,17 @@ export async function generateMetadata({ params }: PublicPropertyPageProps): Pro
 export default async function PublicPropertyPage({ params }: PublicPropertyPageProps) {
   const { token } = await params
   const data = await getMicrositeData(token)
-  if (!data) notFound()
+  if (!data) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50 px-5 py-12">
+        <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <p className="text-sm font-bold tracking-tight text-blue-700">EstateFlow</p>
+          <h1 className="mt-4 text-xl font-semibold text-slate-900">Link not found</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">This property link may have expired or is no longer available. Please contact the person who shared it with you.</p>
+        </section>
+      </main>
+    )
+  }
 
   const requestHeaders = await headers()
   const forwardedFor = requestHeaders.get('x-forwarded-for')

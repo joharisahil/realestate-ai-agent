@@ -6,9 +6,11 @@ import { Check, LoaderCircle, MapPin, Send } from 'lucide-react'
 import { sendPropertiesToLead } from '@/modules/leads/actions'
 import type { MatchedProperty } from '@/services/ai/matching.service'
 import { formatCurrency } from '@/lib/utils'
+import { usePendingActionsGuard } from '@/components/leads/pending-actions-resolver'
 
 export default function MatchingPropertiesSelector({ leadId, properties }: { leadId: string; properties: MatchedProperty[] }) {
   const router = useRouter()
+  const guard = usePendingActionsGuard()
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null)
@@ -41,22 +43,24 @@ export default function MatchingPropertiesSelector({ leadId, properties }: { lea
 
   async function sendSelected() {
     if (!selected.length || busy) return
-    setBusy(true)
-    setFeedback(null)
-    try {
-      const result = await sendPropertiesToLead(leadId, selected)
-      if (!result.success) {
-        setFeedback({ ok: false, message: result.error })
-        return
+    guard(async () => {
+      setBusy(true)
+      setFeedback(null)
+      try {
+        const result = await sendPropertiesToLead(leadId, selected)
+        if (!result.success) {
+          setFeedback({ ok: false, message: result.error })
+          return
+        }
+        setFeedback({ ok: true, message: `${result.data.sharedCount} properties shared on WhatsApp.` })
+        setSelected([])
+        router.refresh()
+      } catch {
+        setFeedback({ ok: false, message: 'Could not send the selected properties. Please try again.' })
+      } finally {
+        setBusy(false)
       }
-      setFeedback({ ok: true, message: `${result.data.sharedCount} properties shared on WhatsApp.` })
-      setSelected([])
-      router.refresh()
-    } catch {
-      setFeedback({ ok: false, message: 'Could not send the selected properties. Please try again.' })
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   if (!properties.length) return <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">No properties in inventory. Add properties to start matching.</p>

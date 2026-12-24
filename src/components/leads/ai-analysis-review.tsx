@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, Loader2, Save } from 'lucide-react'
 import { approveAiAnalysis } from '@/modules/leads/actions'
+import { usePendingActionsGuard } from '@/components/leads/pending-actions-resolver'
 
 type Requirements = {
   property_type?: string | null
@@ -27,6 +28,7 @@ export default function AiAnalysisReview({
   requirements: Requirements
 }) {
   const router = useRouter()
+  const guard = usePendingActionsGuard()
   const [configuration, setConfiguration] = useState(requirements.configuration ?? '')
   const [location, setLocation] = useState(requirements.location ?? '')
   const [budgetMin, setBudgetMin] = useState(requirements.budget_min == null ? '' : String(requirements.budget_min))
@@ -50,28 +52,30 @@ export default function AiAnalysisReview({
       return
     }
 
-    setIsSaving(true)
-    try {
-      const result = await approveAiAnalysis(callId, {
-        ...requirements,
-        configuration: configuration.trim() || null,
-        location: location.trim() || null,
-        budget_min: min,
-        budget_max: max,
-      }, newStatus)
+    guard(async () => {
+      setIsSaving(true)
+      try {
+        const result = await approveAiAnalysis(callId, {
+          ...requirements,
+          configuration: configuration.trim() || null,
+          location: location.trim() || null,
+          budget_min: min,
+          budget_max: max,
+        }, newStatus)
 
-      if (!result.success) {
-        setFeedback({ success: false, message: result.error })
-        return
+        if (!result.success) {
+          setFeedback({ success: false, message: result.error })
+          return
+        }
+
+        setFeedback({ success: true, message: result.message || 'AI analysis approved.' })
+        router.refresh()
+      } catch (error) {
+        setFeedback({ success: false, message: error instanceof Error ? error.message : 'Could not approve AI analysis.' })
+      } finally {
+        setIsSaving(false)
       }
-
-      setFeedback({ success: true, message: result.message || 'AI analysis approved.' })
-      router.refresh()
-    } catch (error) {
-      setFeedback({ success: false, message: error instanceof Error ? error.message : 'Could not approve AI analysis.' })
-    } finally {
-      setIsSaving(false)
-    }
+    })
   }
 
   return (

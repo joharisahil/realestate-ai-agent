@@ -3,24 +3,28 @@
 import { useState } from 'react'
 import { Loader2, MessageCircle, Send } from 'lucide-react'
 import { sendPropertyToLead } from '@/modules/leads/actions'
+import { usePendingActionsGuard } from '@/components/leads/pending-actions-resolver'
 
 export default function SendPropertyWhatsAppButton({ leadId, propertyId }: { leadId: string; propertyId: string }) {
   const [isSending, setIsSending] = useState(false)
   const [feedback, setFeedback] = useState<{ success: boolean; text: string } | null>(null)
+  const guard = usePendingActionsGuard()
 
   const handleSend = async () => {
-    setIsSending(true)
-    setFeedback(null)
-    try {
-      const result = await sendPropertyToLead(leadId, propertyId)
-      setFeedback(result.success
-        ? { success: true, text: result.message || 'Property shared on WhatsApp.' }
-        : { success: false, text: result.error })
-    } catch (error) {
-      setFeedback({ success: false, text: error instanceof Error ? error.message : 'Could not send the property.' })
-    } finally {
-      setIsSending(false)
-    }
+    guard(async () => {
+      setIsSending(true)
+      setFeedback(null)
+      try {
+        const result = await sendPropertyToLead(leadId, propertyId)
+        setFeedback(result.success
+          ? { success: true, text: result.message || 'Property shared on WhatsApp.' }
+          : { success: false, text: result.error })
+      } catch (error) {
+        setFeedback({ success: false, text: error instanceof Error ? error.message : 'Could not send the property.' })
+      } finally {
+        setIsSending(false)
+      }
+    })
   }
 
   return (

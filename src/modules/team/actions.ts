@@ -129,13 +129,13 @@ export async function updateMemberRoleAction(
       : { data: null }
     if (!currentUserProfile || (currentUserProfile.role !== 'admin' && currentUserProfile.role !== 'sales_manager' && !currentRole?.permissions?.can_manage_users)) return { success: false, error: 'Manage Users permission is required to modify team roles.' }
 
-    const { data: assignedRole } = await supabase.from('roles').select('id')
+    const { data: assignedRole } = await supabase.from('roles').select('id, role_key')
       .eq('organization_id', currentUserProfile.organization_id).eq('role_key', role).single()
     if (!assignedRole) return { success: false, error: 'The selected role is not available in this organization.' }
 
     const { error } = await createAdminClient()
       .from('profiles')
-      .update({ role_id: assignedRole.id } as never)
+      .update({ role_id: assignedRole.id, role: assignedRole.role_key.toLowerCase() } as never)
       .eq('id', memberId)
       .eq('organization_id', currentUserProfile.organization_id)
 
@@ -224,6 +224,7 @@ export async function addTeamMemberAction(input: {
         email: input.email,
         phone: input.phone || null,
         role_id: assignedRole.id,
+        role: assignedRole.role_key.toLowerCase(),
         routing_priority: routingPriority,
         is_available: true,
         is_active: true
@@ -280,7 +281,7 @@ export async function updateManagedUserAction(
     if ('error' in context) return { success: false, error: context.error }
     if (!memberId || !roleId || typeof isActive !== 'boolean') return { success: false, error: 'Invalid user update.' }
 
-    const { data: role } = await context.admin.from('roles').select('id')
+    const { data: role } = await context.admin.from('roles').select('id, role_key')
       .eq('id', roleId).eq('organization_id', context.profile.organization_id).maybeSingle()
     if (!role) return { success: false, error: 'Select a role from your organization.' }
 
@@ -289,7 +290,7 @@ export async function updateManagedUserAction(
     if (!target) return { success: false, error: 'User not found in your organization.' }
 
     const { error } = await context.admin.from('profiles')
-      .update({ role_id: role.id, is_active: isActive } as never)
+      .update({ role_id: role.id, role: role.role_key.toLowerCase(), is_active: isActive } as never)
       .eq('id', memberId).eq('organization_id', context.profile.organization_id)
     if (error) return { success: false, error: error.message }
 

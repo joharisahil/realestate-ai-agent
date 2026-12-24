@@ -8,7 +8,13 @@ export default async function RootPage() {
   const { data: { user } } = await supabase.auth.getUser()
 
   if (user) {
-    redirect('/dashboard')
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle() as { data: { role: string | null } | null }
+
+    redirect(profile?.role?.toLowerCase() === 'receptionist' ? '/reception' : '/dashboard')
   } else {
     redirect('/login')
   }

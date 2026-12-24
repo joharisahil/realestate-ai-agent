@@ -50,6 +50,7 @@ export async function GET(request: NextRequest) {
     let started = 0
     let deferred = 0
     let failed = 0
+    let skipped = 0
 
     for (const organizationId of organizationIds) {
       const settings = await getOrganizationCallSettings(organizationId)
@@ -133,6 +134,22 @@ export async function GET(request: NextRequest) {
         continue
       }
 
+      // An inbound call may have completed this queue row after it was dequeued.
+      // Check immediately before dialing so that inbound activity wins the race.
+      const { data: stillQueued, error: queueCheckError } = await admin.from('call_queue')
+        .select('id')
+        .eq('id', item.id)
+        .eq('organization_id', organizationId)
+        .eq('lead_id', lead.id)
+        .eq('status', 'processing')
+        .maybeSingle() as { data: { id: string } | null; error: { message: string } | null }
+      if (queueCheckError) throw queueCheckError
+      if (!stillQueued) {
+        console.log('[process-call-queue] Skipping item removed before dispatch:', { queueId: item.id, leadId: lead.id })
+        skipped++
+        continue
+      }
+
       const callStarted = await CallService.triggerAgentCallForAgent(lead.id, agent.id, {
         isPriority: item.priority === 1,
         callAttempt: Math.max(0, item.attempts - 1),
@@ -148,7 +165,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, checkedOrganizations: organizationIds.length, started, deferred, failed })
+    return NextResponse.json({ success: true, checkedOrganizations: organizationIds.length, started, deferred, failed, skipped })
   } catch (error) {
     console.error('Call queue dispatcher failed:', error)
     return NextResponse.json({ error: 'Could not process call queue.' }, { status: 500 })

@@ -29,7 +29,10 @@ function LoginForm() {
     setServerError(null)
     const result = await signInAction(data)
     if (result.success) {
-      window.location.href = nextPath
+      const destination = result.data.role?.toLowerCase() === 'receptionist'
+        ? '/reception'
+        : (nextPath || '/dashboard')
+      router.replace(destination)
     } else {
       setServerError(result.error)
     }
