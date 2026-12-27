@@ -13,7 +13,8 @@ const ROUTABLE_LEGACY_ROLES = ['sales_agent', 'sales_manager', 'admin', 'field_e
 export async function getLeadRoutingPropertyId(
   organizationId: string,
   interestedIn: string | null,
-  metadata: unknown
+  metadata: unknown,
+  branchId?: string | null
 ): Promise<string | null> {
   const admin = createAdminClient()
   const propertyId = metadata && typeof metadata === 'object' && 'property_id' in metadata
@@ -21,20 +22,26 @@ export async function getLeadRoutingPropertyId(
     : null
 
   if (typeof propertyId === 'string' && /^[0-9a-f-]{36}$/i.test(propertyId)) {
-    const { data } = await admin.from('properties').select('id')
-      .eq('id', propertyId).eq('organization_id', organizationId).maybeSingle()
+    let query = admin.from('properties').select('id')
+      .eq('id', propertyId).eq('organization_id', organizationId)
+    if (branchId) query = query.eq('branch_id', branchId)
+    const { data } = await query.maybeSingle() as { data: { id: string } | null }
     if (data?.id) return data.id
   }
 
   const interest = interestedIn?.trim()
   if (!interest) return null
   if (/^[0-9a-f-]{36}$/i.test(interest)) {
-    const { data } = await admin.from('properties').select('id')
-      .eq('id', interest).eq('organization_id', organizationId).maybeSingle()
+    let query = admin.from('properties').select('id')
+      .eq('id', interest).eq('organization_id', organizationId)
+    if (branchId) query = query.eq('branch_id', branchId)
+    const { data } = await query.maybeSingle() as { data: { id: string } | null }
     return data?.id ?? null
   }
-  const { data } = await admin.from('properties').select('id')
-    .eq('organization_id', organizationId).ilike('title', interest).maybeSingle()
+  let query = admin.from('properties').select('id')
+    .eq('organization_id', organizationId).ilike('title', interest)
+  if (branchId) query = query.eq('branch_id', branchId)
+  const { data } = await query.maybeSingle() as { data: { id: string } | null }
   return data?.id ?? null
 }
 
@@ -42,13 +49,15 @@ export async function getLeadRoutingPropertyId(
 export async function getNextAutoCallAgent(
   organizationId: string,
   propertyId: string | null,
-  excludedAgentIds: string[] = []
+  excludedAgentIds: string[] = [],
+  branchId?: string | null
 ): Promise<RoutableAgent | null> {
   const admin = createAdminClient()
   const excluded = new Set(excludedAgentIds)
   console.log('[auto-call-routing] Selecting available agent:', {
     organizationId,
     propertyId,
+    branchId: branchId ?? null,
     excludedAgentIds,
     emptyExclusionListDoesNotExcludeAnyAgents: excluded.size === 0,
     filters: {
@@ -56,14 +65,17 @@ export async function getNextAutoCallAgent(
       is_active: true,
       is_available: true,
       role_in: ROUTABLE_LEGACY_ROLES,
+      ...(branchId ? { branch_id: branchId } : {}),
     },
   })
-  const { data: profiles, error } = await admin.from('profiles')
+  let profileQuery = admin.from('profiles')
     .select('id, full_name, phone, role, routing_priority, is_active, is_available')
     .eq('organization_id', organizationId)
     .eq('is_active', true)
     .eq('is_available', true)
-    .in('role', ROUTABLE_LEGACY_ROLES) as {
+    .in('role', ROUTABLE_LEGACY_ROLES)
+  if (branchId) profileQuery = profileQuery.eq('branch_id', branchId)
+  const { data: profiles, error } = await profileQuery as {
       data: Array<{ id: string; full_name: string; phone: string | null; role: string; routing_priority: number; is_active: boolean; is_available: boolean }> | null
       error: { message: string; code?: string } | null
     }

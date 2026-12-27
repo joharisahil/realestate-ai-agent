@@ -1,6 +1,8 @@
-import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import CreatePropertyForm from '@/components/properties/create-property-form'
+import { getBranchContext } from '@/modules/branches/context'
+import { getBranchesForOrg } from '@/modules/branches/queries'
+import { isAdminLike } from '@/lib/permissions'
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
@@ -9,22 +11,35 @@ export const metadata: Metadata = {
 }
 
 export default async function NewPropertyPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const context = await getBranchContext()
+  if (!context) redirect('/login')
+  if (!isAdminLike(context.role)) redirect('/properties')
 
-  if (!user) redirect('/login')
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, organization_id')
-    .eq('id', user.id)
-    .single() as { data: { id: string; organization_id: string } | null }
-
-  if (!profile) redirect('/login')
+  const branchRows: Array<{ id: string; name: string; is_active: boolean; is_default?: boolean }> = context.isSuperadmin
+    ? (await getBranchesForOrg(context.organizationId)).filter((branch) => branch.is_active)
+    : context.branchId
+      ? await (async () => {
+          const { data } = await context.supabase.from('branches').select('id, name, is_active')
+            .eq('id', context.branchId!).eq('organization_id', context.organizationId).eq('is_active', true).maybeSingle() as {
+              data: { id: string; name: string; is_active: boolean } | null
+            }
+          return data ? [data] : []
+        })()
+      : []
+  const initialBranchId = context.isSuperadmin
+    ? (branchRows.find((branch) => branch.id === context.branchId)?.id ?? branchRows.find((branch) => branch.is_default)?.id ?? branchRows[0]?.id ?? null)
+    : context.branchId
+  if (!context.isSuperadmin && !initialBranchId) redirect('/properties')
 
   return (
     <div className="py-6">
-      <CreatePropertyForm userId={profile.id} orgId={profile.organization_id} />
+      <CreatePropertyForm
+        userId={context.userId}
+        orgId={context.organizationId}
+        branches={branchRows.map((branch) => ({ id: branch.id, name: branch.name }))}
+        initialBranchId={initialBranchId}
+        branchLocked={!context.isSuperadmin}
+      />
     </div>
   )
 }

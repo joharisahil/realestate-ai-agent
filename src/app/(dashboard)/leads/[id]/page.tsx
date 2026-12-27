@@ -5,12 +5,15 @@ import { createClient } from '@/lib/supabase/server'
 import { StatusBadge, PriorityBadge, SourceBadge } from '@/components/leads/lead-badges'
 import LeadStatusUpdater from '@/components/leads/lead-status-updater'
 import LeadAgentAssignment from '@/components/leads/lead-agent-assignment'
+import LeadBranchTransfer from '@/components/leads/lead-branch-transfer'
 import LeadNoteForm from '@/components/leads/lead-note-form'
 import LifecycleActionButtons from '@/components/leads/lifecycle-action-buttons'
 import LifecycleCallSections from '@/components/leads/lifecycle-call-sections'
 import PendingActionsResolver, { GuardedWhatsAppButton, type PendingAction } from '@/components/leads/pending-actions-resolver'
 import { getActiveLifecycle, getLatestLifecycle, getPreviousLifecycle, getLifecycleWithCallSections } from '@/modules/leads/lifecycle-queries'
 import { checkLifecycleTriggerForLead } from '@/services/lead-lifecycle.service'
+import { isManagerLike } from '@/lib/permissions'
+import { getBranchesForOrg } from '@/modules/branches/queries'
 
 type LeadDetailRow = {
   id: string
@@ -22,6 +25,7 @@ type LeadDetailRow = {
   status: string
   priority: string
   lifecycle_id: string | null
+  branch_id: string | null
   assigned_to: string | null
   created_at: string
   profiles: { id: string; full_name: string; email?: string; avatar_url?: string | null; phone?: string } | null
@@ -70,9 +74,15 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   if (!lead) notFound()
 
   const [viewer, agents, activeLifecycle, trigger] = await Promise.all([
-    supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
-      .then(({ data }) => data as { role: string } | null),
-    supabase.from('profiles').select('id, full_name').eq('organization_id', lead.organization_id).eq('is_active', true).order('full_name')
+    supabase.from('profiles').select('role, role_id').eq('id', user.id).maybeSingle()
+      .then(async ({ data }) => {
+        const profile = data as { role: string; role_id: string | null } | null
+        if (!profile?.role_id) return profile
+        const { data: role } = await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+        const profileRole = (profile.role || '').toLowerCase()
+        return { ...profile, role: profileRole === 'superadmin' ? 'superadmin' : role?.role_key || profile.role }
+      }),
+    supabase.from('profiles').select('id, full_name').eq('organization_id', lead.organization_id).eq('is_active', true).eq('branch_id', lead.branch_id || '00000000-0000-0000-0000-000000000000').order('full_name')
       .then(({ data }) => data as Array<{ id: string; full_name: string }> | null),
     getActiveLifecycle(id),
     checkLifecycleTriggerForLead(id),
@@ -134,7 +144,9 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
       error: unknown
     }
   if (pendingFollowupError) console.error('Could not load pending lead follow-up:', pendingFollowupError)
-  const canManageAssignment = viewer?.role === 'admin' || viewer?.role === 'sales_manager'
+  const canManageAssignment = isManagerLike(viewer?.role)
+  const isSuperadmin = (viewer?.role || '').toLowerCase() === 'superadmin'
+  const branches = isSuperadmin ? await getBranchesForOrg(lead.organization_id) : []
   const displayedAgentId = lead.assigned_to || lifecycleData?.calls.at(-1)?.call.agent_id || null
   const assignedAgent = lead.profiles || lifecycleData?.calls.at(-1)?.call.agent || null
   const latestCall = lifecycleData?.calls.at(-1)?.call
@@ -189,6 +201,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
               </div>
             </div>
             {canManageAssignment && <LeadAgentAssignment leadId={lead.id} currentAgentId={displayedAgentId} agents={agents || []} />}
+            {isSuperadmin && <LeadBranchTransfer leadId={lead.id} currentBranchId={lead.branch_id} branches={branches.map(({ id, name }) => ({ id, name }))} />}
           </div>
           {trigger.shouldStartNew && trigger.suggestManual && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="mb-3 text-xs text-amber-900">No activity for {trigger.daysInactive ?? 30} days. Start a new lifecycle or revert to the previous one.</p><LifecycleActionButtons leadId={id} canRevert={Boolean(previousLifecycle)} /></div>}
         </section>

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { applyBranchScope, getBranchContext } from '@/modules/branches/context'
 
 export interface DashboardStats {
   leadsToday: number
@@ -44,8 +45,19 @@ export interface AgentStat {
   lead_count: number
 }
 
+function emptyDashboardStats(): DashboardStats {
+  return {
+    leadsToday: 0, leadsThisWeek: 0, leadsThisMonth: 0, leadsTotal: 0, hotLeads: 0,
+    newLeads: 0, contactedLeads: 0, interestedLeads: 0, convertedThisMonth: 0,
+    lostThisMonth: 0, conversionRate: 0, pendingFollowUps: 0, overdueFollowUps: 0,
+    agentsAvailable: 0, agentsTotal: 0,
+  }
+}
+
 export async function getDashboardStats(organizationId: string): Promise<DashboardStats> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) return emptyDashboardStats()
 
   const now = new Date()
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
@@ -53,10 +65,12 @@ export async function getDashboardStats(organizationId: string): Promise<Dashboa
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
 
   // Fetch all leads for org (single query, compute counts client-side)
-  const { data: leads } = await supabase
+  let leadsQuery = supabase
     .from('leads')
     .select('id, status, priority, created_at, next_follow_up')
-    .eq('organization_id', organizationId) as {
+    .eq('organization_id', organizationId)
+  leadsQuery = applyBranchScope(leadsQuery, branchContext) as typeof leadsQuery
+  const { data: leads } = await leadsQuery as {
       data: Array<{
         id: string
         status: string
@@ -97,11 +111,13 @@ export async function getDashboardStats(organizationId: string): Promise<Dashboa
   ).length
 
   // Agent counts
-  const { data: agents } = await supabase
+  let agentsQuery = supabase
     .from('profiles')
     .select('id, is_available')
     .eq('organization_id', organizationId)
-    .eq('is_active', true) as { data: Array<{ id: string; is_available: boolean }> | null }
+    .eq('is_active', true)
+  agentsQuery = applyBranchScope(agentsQuery, branchContext) as typeof agentsQuery
+  const { data: agents } = await agentsQuery as { data: Array<{ id: string; is_available: boolean }> | null }
 
   const agentsTotal = agents?.length ?? 0
   const agentsAvailable = agents?.filter(a => a.is_available).length ?? 0
@@ -117,12 +133,16 @@ export async function getDashboardStats(organizationId: string): Promise<Dashboa
 
 export async function getPipelineData(organizationId: string): Promise<PipelineStage[]> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) return []
 
-  const { data } = await supabase
+  let query = supabase
     .from('leads')
     .select('status')
     .eq('organization_id', organizationId)
-    .not('status', 'in', '("converted","lost","junk")') as {
+    .not('status', 'in', '("converted","lost","junk")')
+  query = applyBranchScope(query, branchContext) as typeof query
+  const { data } = await query as {
       data: Array<{ status: string }> | null
     }
 
@@ -143,38 +163,48 @@ export async function getPipelineData(organizationId: string): Promise<PipelineS
 
 export async function getRecentLeads(organizationId: string, limit = 5): Promise<RecentLead[]> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) return []
 
-  const { data } = await supabase
+  let query = supabase
     .from('leads')
     .select('id, full_name, phone, source, status, priority, created_at, profiles:assigned_to(full_name)')
     .eq('organization_id', organizationId)
     .order('created_at', { ascending: false })
-    .limit(limit) as { data: RecentLead[] | null }
+    .limit(limit)
+  query = applyBranchScope(query, branchContext) as typeof query
+  const { data } = await query as { data: RecentLead[] | null }
 
   return data ?? []
 }
 
 export async function getAgentStats(organizationId: string): Promise<AgentStat[]> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) return []
 
-  const { data: agents } = await supabase
+  let agentsQuery = supabase
     .from('profiles')
     .select('id, full_name, avatar_url, is_available')
     .eq('organization_id', organizationId)
     .eq('is_active', true)
-    .order('full_name') as {
+    .order('full_name')
+  agentsQuery = applyBranchScope(agentsQuery, branchContext) as typeof agentsQuery
+  const { data: agents } = await agentsQuery as {
       data: Array<{ id: string; full_name: string; avatar_url: string | null; is_available: boolean }> | null
     }
 
   if (!agents?.length) return []
 
   // Count active leads per agent
-  const { data: leadCounts } = await supabase
+  let countsQuery = supabase
     .from('leads')
     .select('assigned_to')
     .eq('organization_id', organizationId)
     .not('status', 'in', '("converted","lost","junk")')
-    .not('assigned_to', 'is', null) as { data: Array<{ assigned_to: string }> | null }
+    .not('assigned_to', 'is', null)
+  countsQuery = applyBranchScope(countsQuery, branchContext) as typeof countsQuery
+  const { data: leadCounts } = await countsQuery as { data: Array<{ assigned_to: string }> | null }
 
   const counts = (leadCounts ?? []).reduce<Record<string, number>>((acc, l) => {
     if (l.assigned_to) acc[l.assigned_to] = (acc[l.assigned_to] ?? 0) + 1

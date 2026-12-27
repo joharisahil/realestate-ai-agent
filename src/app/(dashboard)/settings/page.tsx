@@ -4,6 +4,7 @@ import SettingsForm from '@/components/settings/settings-form'
 import BusinessHoursForm from '@/components/settings/business-hours-form'
 import type { BusinessHoursFormValues } from '@/components/settings/business-hours-form'
 import OfficeDetailsForm from '@/components/settings/office-details-form'
+import { isAdminLike } from '@/lib/permissions'
 
 interface OrgSettings {
   lead_assignment_mode?: 'round_robin' | 'least_busy'
@@ -29,6 +30,11 @@ export default async function SettingsPage() {
     .single() as { data: { id: string; organization_id: string; role: string; role_id: string | null; is_available: boolean } | null }
 
   if (!profile) redirect('/login')
+
+  const { data: assignedRole } = profile.role_id
+    ? await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+    : { data: null }
+  const effectiveRole = assignedRole?.role_key || profile.role
 
   // Fetch organization settings
   const { data: org } = await supabase
@@ -73,10 +79,10 @@ export default async function SettingsPage() {
         initialMode={assignmentMode}
         initialAvailability={profile.is_available}
         fallbackAgentId={fallbackAgentId}
-        userRole={profile.role}
+        userRole={effectiveRole}
         agents={agents || []}
       />
-      {profile.role === 'admin' && <>
+      {isAdminLike(effectiveRole) && <>
         <BusinessHoursForm initialValues={businessHoursValues} />
         <OfficeDetailsForm initialValues={{
           officeAddress: settings.office_address || '',

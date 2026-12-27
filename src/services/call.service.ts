@@ -13,6 +13,7 @@ interface CallLead {
   full_name: string
   phone: string | null
   organization_id: string
+  branch_id: string | null
   assigned_to: string | null
   interested_in: string | null
   metadata: unknown
@@ -25,15 +26,15 @@ export class CallService {
   static async triggerAgentCall(leadId: string): Promise<boolean> {
     const admin = createAdminClient()
     const { data: lead } = await admin.from('leads')
-      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata, status, lifecycle_id')
+      .select('id, full_name, phone, organization_id, branch_id, assigned_to, interested_in, metadata, status, lifecycle_id')
       .eq('id', leadId).maybeSingle() as { data: CallLead | null }
     if (!lead) {
       console.error(`Ainvox call skipped: lead ${leadId} was not found.`)
       return false
     }
 
-    const propertyId = await getLeadRoutingPropertyId(lead.organization_id, lead.interested_in, lead.metadata)
-    const agent = await getNextAutoCallAgent(lead.organization_id, propertyId)
+    const propertyId = await getLeadRoutingPropertyId(lead.organization_id, lead.interested_in, lead.metadata, lead.branch_id)
+    const agent = await getNextAutoCallAgent(lead.organization_id, propertyId, [], lead.branch_id)
     if (!agent) {
       console.log(`Ainvox call skipped: no available priority agent for lead ${leadId}.`)
       return false
@@ -45,14 +46,16 @@ export class CallService {
   static async triggerAgentCallForAgent(leadId: string, agentId: string, callOptions: EnqueueCallOptions = {}): Promise<boolean> {
     const admin = createAdminClient()
     const { data: lead } = await admin.from('leads')
-      .select('id, full_name, phone, organization_id, assigned_to, interested_in, metadata, status, lifecycle_id')
+      .select('id, full_name, phone, organization_id, branch_id, assigned_to, interested_in, metadata, status, lifecycle_id')
       .eq('id', leadId).maybeSingle() as { data: CallLead | null }
     if (!lead) return false
 
-    const { data: agent } = await admin.from('profiles')
+    let agentQuery = admin.from('profiles')
       .select('id, full_name, phone, routing_priority')
       .eq('id', agentId).eq('organization_id', lead.organization_id)
-      .eq('is_active', true).eq('is_available', true).maybeSingle() as {
+      .eq('is_active', true).eq('is_available', true)
+    if (lead.branch_id) agentQuery = agentQuery.eq('branch_id', lead.branch_id)
+    const { data: agent } = await agentQuery.maybeSingle() as {
         data: { id: string; full_name: string; phone: string | null; routing_priority: number } | null
       }
     if (!agent?.phone) return false
@@ -73,6 +76,7 @@ export class CallService {
     }
     const { data: callLog, error: callError } = await admin.from('calls').insert({
       organization_id: lead.organization_id,
+      branch_id: lead.branch_id,
       lead_id: lead.id,
       agent_id: agent.id,
       lifecycle_id: lifecycleId,

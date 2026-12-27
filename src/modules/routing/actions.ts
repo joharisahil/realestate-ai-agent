@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { ActionResult } from '@/types'
+import { isAdminLike } from '@/lib/permissions'
 
 export interface RoutingAgent {
   id: string
@@ -39,7 +40,7 @@ async function getRoutingAdminContext() {
         data: { role_key: string; permissions: Record<string, boolean> } | null
       }
     : { data: null }
-  const allowed = profile.role === 'admin' || role?.role_key === 'admin' || role?.permissions?.can_manage_users === true
+  const allowed = isAdminLike(profile.role) || isAdminLike(role?.role_key) || role?.permissions?.can_manage_users === true
   if (!allowed) return { error: 'Manage Users permission is required to configure call routing.' as const }
   return { admin: createAdminClient(), organizationId: profile.organization_id }
 }

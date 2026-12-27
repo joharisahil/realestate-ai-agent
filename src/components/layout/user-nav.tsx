@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ChevronDown, LogOut, Settings } from 'lucide-react'
-import { createClient } from '@/lib/supabase/client'
 import { getInitials } from '@/lib/utils'
+import { signOutAction } from '@/modules/auth/actions'
 
 interface UserNavProps {
   fullName: string
@@ -36,13 +36,12 @@ export default function UserNav({ fullName, email, avatarUrl }: UserNavProps) {
 
   async function handleSignOut() {
     setSigningOut(true)
-    const supabase = createClient()
-    const { error } = await supabase.auth.signOut()
-    if (error) {
+    try {
+      await signOutAction()
+    } catch {
+      // A failed server action should leave the profile menu usable.
       setSigningOut(false)
-      return
     }
-    window.location.href = '/login'
   }
 
   return (

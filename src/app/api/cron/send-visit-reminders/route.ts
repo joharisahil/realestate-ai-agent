@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendWhatsAppMessage } from '@/services/whatsapp/whatsapp.service'
+import { getOrganizationCallSettings, isWithinBusinessHours } from '@/services/queue.service'
 
 export const maxDuration = 60
 
@@ -12,6 +13,7 @@ type DueVisit = {
   property_id: string | null
   due_at: string
   notes: string | null
+  branch_id?: string | null
 }
 
 export async function GET(request: NextRequest) {
@@ -23,7 +25,9 @@ export async function GET(request: NextRequest) {
 
   const admin = createAdminClient()
   const now = Date.now()
-  const windowStart = new Date(now + 55 * 60 * 1000).toISOString()
+  // Include the next 65 minutes so reminders deferred by a branch closure can
+  // still be sent when the branch reopens, provided the visit has not started.
+  const windowStart = new Date(now).toISOString()
   const windowEnd = new Date(now + 65 * 60 * 1000).toISOString()
 
   try {
@@ -43,6 +47,17 @@ export async function GET(request: NextRequest) {
     const errors: Array<{ followupId: string; reason: string }> = []
 
     for (const followup of dueVisits ?? []) {
+      const { data: lead, error: leadError } = await admin.from('leads').select('id, full_name, phone, branch_id')
+        .eq('id', followup.lead_id).eq('organization_id', followup.organization_id)
+        .maybeSingle() as { data: { id: string; full_name: string; phone: string | null; branch_id: string | null } | null; error: unknown }
+      if (leadError) throw leadError
+      const settings = await getOrganizationCallSettings(followup.organization_id, lead?.branch_id)
+      if (!isWithinBusinessHours(new Date(), settings)) {
+        console.log('[visit-reminders] Deferring reminder outside branch business hours:', { followupId: followup.id, branchId: lead?.branch_id })
+        skipped++
+        continue
+      }
+
       // Claim before calling Meta so overlapping cron runs cannot send duplicates.
       const { data: claim, error: claimError } = await admin.from('followups')
         .update({ reminder_sent: true } as never)
@@ -58,9 +73,6 @@ export async function GET(request: NextRequest) {
         if (!followup.property_id) throw new Error('No property is linked to this site visit.')
         if (!followup.assigned_to) throw new Error('No agent is assigned to this site visit.')
 
-        const { data: lead, error: leadError } = await admin.from('leads').select('id, full_name, phone')
-          .eq('id', followup.lead_id).eq('organization_id', followup.organization_id)
-          .maybeSingle() as { data: { id: string; full_name: string; phone: string | null } | null; error: unknown }
         const { data: agent, error: agentError } = await admin.from('profiles').select('id, full_name')
           .eq('id', followup.assigned_to).eq('organization_id', followup.organization_id)
           .maybeSingle() as { data: { id: string; full_name: string } | null; error: unknown }
@@ -68,7 +80,6 @@ export async function GET(request: NextRequest) {
           .select('id, title, location, address, latitude, longitude')
           .eq('id', followup.property_id).eq('organization_id', followup.organization_id)
           .maybeSingle() as { data: { id: string; title: string; location: string; address: string | null; latitude: number | null; longitude: number | null } | null; error: unknown }
-        if (leadError) throw leadError
         if (agentError) throw agentError
         if (propertyError) throw propertyError
         if (!lead?.phone) throw new Error('The lead has no phone number.')

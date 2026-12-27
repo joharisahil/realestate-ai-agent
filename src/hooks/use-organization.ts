@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { isAdminLike, isManagerLike } from '@/lib/permissions'
 import type { Profile, Organization } from '@/types'
 
 interface OrgContext {
@@ -65,7 +66,7 @@ export function useOrganization(): OrgContext {
     profile,
     organization,
     loading,
-    isAdmin: profile?.role === 'admin',
-    isManager: profile?.role === 'admin' || profile?.role === 'sales_manager',
+    isAdmin: isAdminLike(profile?.role),
+    isManager: isManagerLike(profile?.role),
   }
 }

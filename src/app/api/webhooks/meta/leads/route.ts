@@ -12,7 +12,7 @@ type MetaLeadDetails = {
   [key: string]: unknown
 }
 type MetaChange = { field?: unknown; value?: Record<string, unknown> }
-type MetaEntry = { id?: unknown; changes?: MetaChange[] }
+type MetaEntry = { id?: unknown; page_name?: unknown; changes?: MetaChange[] }
 type MetaPayload = { object?: unknown; entry?: MetaEntry[] }
 
 function verifySignature(rawBody: string, signature: string | null, appSecret: string) {
@@ -68,8 +68,25 @@ async function fetchMetaLead(leadgenId: string, accessToken: string): Promise<Me
   return result as MetaLeadDetails
 }
 
-async function resolveOrganization(pageId: string, fallbackSource: 'facebook' | 'instagram') {
+function normalizedPageNames(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string').map((item) => item.trim().toLowerCase())
+    : []
+}
+
+async function resolveOrganization(pageId: string, pageName: string | null, fallbackSource: 'facebook' | 'instagram') {
   const admin = createAdminClient()
+  const pageIdentifiers = [pageId, pageName].filter((value): value is string => Boolean(value)).map((value) => value.trim().toLowerCase())
+  const { data: branches, error: branchError } = await admin.from('branches')
+    .select('organization_id, meta_page_names')
+    .eq('is_active', true) as {
+      data: Array<{ organization_id: string; meta_page_names: unknown }> | null
+      error: unknown
+    }
+  if (branchError) throw branchError
+  const branchMapped = (branches || []).find((branch) => normalizedPageNames(branch.meta_page_names)
+    .some((candidate) => pageIdentifiers.includes(candidate)))
+
   const { data: organizations, error } = await admin.from('organizations')
     .select('id, settings')
     .eq('is_active', true) as {
@@ -78,6 +95,7 @@ async function resolveOrganization(pageId: string, fallbackSource: 'facebook' | 
     }
   if (error) throw error
   const orgs = organizations || []
+  if (branchMapped) return { id: branchMapped.organization_id, source: fallbackSource }
   const mapped = orgs.find(({ settings }) => {
     const candidates = [settings?.meta_page_id, settings?.facebook_page_id, settings?.instagram_page_id]
     return candidates.some((value) => typeof value === 'string' && value === pageId)
@@ -90,20 +108,38 @@ async function resolveOrganization(pageId: string, fallbackSource: 'facebook' | 
   throw new Error(`Meta page ${pageId} is not mapped to an organization. Configure meta_page_id in organization settings.`)
 }
 
-async function saveMetaLead(leadgenId: string, pageId: string, source: 'facebook' | 'instagram') {
+async function saveMetaLead(leadgenId: string, pageId: string, pageName: string | null, source: 'facebook' | 'instagram') {
   const accessToken = process.env.META_PAGE_ACCESS_TOKEN
   if (!accessToken) throw new Error('META_PAGE_ACCESS_TOKEN is not configured.')
-  const { id: orgId, source: resolvedSource } = await resolveOrganization(pageId, source)
+  const { id: orgId, source: resolvedSource } = await resolveOrganization(pageId, pageName, source)
   source = resolvedSource
   const details = await fetchMetaLead(leadgenId, accessToken)
   const { fullName, phone, email, customFields } = extractDetails(details)
   if (!fullName || !phone) throw new Error(`Meta lead ${leadgenId} is missing a valid name or phone number.`)
 
   const admin = createAdminClient()
+  const pageIdentifiers = [pageId, pageName].filter((value): value is string => Boolean(value)).map((value) => value.trim().toLowerCase())
+  const { data: orgBranches, error: branchLookupError } = await admin.from('branches')
+    .select('id, meta_page_names, is_default')
+    .eq('organization_id', orgId)
+    .eq('is_active', true) as {
+      data: Array<{ id: string; meta_page_names: unknown; is_default: boolean }> | null
+      error: unknown
+    }
+  if (branchLookupError) throw branchLookupError
+  const mappedBranch = (orgBranches || []).find((branch) => normalizedPageNames(branch.meta_page_names)
+    .some((candidate) => pageIdentifiers.includes(candidate)))
+  const defaultBranch = (orgBranches || []).find((branch) => branch.is_default)
+  const branchId = mappedBranch?.id ?? defaultBranch?.id ?? null
+  if (!branchId) throw new Error(`No active default branch is configured for organization ${orgId}.`)
+  const unmappedPageNote = !mappedBranch
+    ? `This lead arrived from an unmapped Meta page (${pageName || pageId}). Assigned to the Default Branch. Please verify and reassign.`
+    : null
   const metadata = {
     source: 'meta_lead_ads',
     leadgen_id: leadgenId,
     page_id: pageId,
+    page_name: pageName,
     field_data: details.field_data || [],
     custom_fields: customFields,
     meta_created_time: details.created_time || null,
@@ -137,6 +173,11 @@ async function saveMetaLead(leadgenId: string, pageId: string, source: 'facebook
   if (providerLookupError) throw providerLookupError
 
   if (byProviderId) {
+    if (mappedBranch || defaultBranch) {
+      const { error: branchUpdateError } = await admin.from('leads').update({ branch_id: branchId } as never)
+        .eq('id', byProviderId.id).eq('organization_id', orgId)
+      if (branchUpdateError) throw branchUpdateError
+    }
     console.log('Meta lead already processed; acknowledging duplicate:', leadgenId)
     try {
       await enqueueLead(byProviderId.id, false, orgId)
@@ -153,6 +194,7 @@ async function saveMetaLead(leadgenId: string, pageId: string, source: 'facebook
     const { error: updateError } = await admin.from('leads').update({
       metadata: { ...oldMetadata, ...metadata },
       email: existing.email || email,
+      branch_id: branchId,
     } as never).eq('id', existing.id).eq('organization_id', orgId)
     if (updateError) throw updateError
 
@@ -166,6 +208,18 @@ async function saveMetaLead(leadgenId: string, pageId: string, source: 'facebook
       metadata: { source, leadgen_id: leadgenId, page_id: pageId, custom_fields: customFields },
     } as never)
     if (activityError) throw activityError
+    if (unmappedPageNote) {
+      const { error: unmappedActivityError } = await admin.from('lead_activities').insert({
+        lead_id: existing.id,
+        organization_id: orgId,
+        performed_by: null,
+        type: 'note',
+        title: 'Unmapped Meta Page',
+        body: unmappedPageNote,
+        metadata: { page_id: pageId, page_name: pageName },
+      } as never)
+      if (unmappedActivityError) console.error('Could not log unmapped Meta page activity:', unmappedActivityError)
+    }
 
     try {
       await enqueueLead(existing.id, false, orgId)
@@ -176,12 +230,13 @@ async function saveMetaLead(leadgenId: string, pageId: string, source: 'facebook
     return existing.id
   }
 
-  const assignedTo = await LeadAssignmentService.selectAgent(orgId)
+  const assignedTo = await LeadAssignmentService.selectAgent(orgId, branchId)
   const notes = Object.keys(customFields).length
     ? `Meta lead form submitted. Additional answers: ${JSON.stringify(customFields)}`
     : 'Meta lead form submitted.'
   const { data: lead, error: insertError } = await admin.from('leads').insert({
     organization_id: orgId,
+    branch_id: branchId,
     full_name: fullName,
     phone,
     email,
@@ -213,6 +268,20 @@ async function saveMetaLead(leadgenId: string, pageId: string, source: 'facebook
     metadata: { assigned_to: assignedTo, leadgen_id: leadgenId, page_id: pageId },
   } as never)
   if (activityError) console.error('Meta lead was saved but timeline activity could not be inserted:', activityError)
+
+  if (unmappedPageNote) {
+    const { error: unmappedActivityError } = await admin.from('lead_activities').insert({
+      lead_id: lead.id,
+      organization_id: orgId,
+      lifecycle_id: lifecycleId,
+      performed_by: null,
+      type: 'note',
+      title: 'Unmapped Meta Page',
+      body: unmappedPageNote,
+      metadata: { page_id: pageId, page_name: pageName },
+    } as never)
+    if (unmappedActivityError) console.error('Could not log unmapped Meta page activity:', unmappedActivityError)
+  }
 
   try {
     await enqueueLead(lead.id, false, orgId)
@@ -252,7 +321,7 @@ export async function POST(request: NextRequest) {
   }
   if (!Array.isArray(payload.entry)) return NextResponse.json({ received: true })
 
-  const events: Array<{ leadgenId: string; pageId: string; source: 'facebook' | 'instagram' }> = []
+  const events: Array<{ leadgenId: string; pageId: string; pageName: string | null; source: 'facebook' | 'instagram' }> = []
   for (const entry of payload.entry) {
     const pageId = typeof entry.id === 'string' ? entry.id : ''
     for (const change of entry.changes || []) {
@@ -261,7 +330,14 @@ export async function POST(request: NextRequest) {
         : ''
       if (leadgenId && pageId) {
         const source = payload.object === 'instagram' ? 'instagram' : 'facebook'
-        events.push({ leadgenId, pageId, source })
+        const rawPageName = typeof entry.page_name === 'string'
+          ? entry.page_name
+          : typeof change.value?.page_name === 'string'
+            ? change.value.page_name
+            : typeof change.value?.pageName === 'string'
+              ? change.value.pageName
+              : null
+        events.push({ leadgenId, pageId, pageName: rawPageName, source })
       }
     }
   }
@@ -271,7 +347,7 @@ export async function POST(request: NextRequest) {
     for (const event of events) {
       console.log('📥 Meta Lead Received:', event.leadgenId)
       try {
-        await saveMetaLead(event.leadgenId, event.pageId, event.source)
+        await saveMetaLead(event.leadgenId, event.pageId, event.pageName, event.source)
       } catch (error) {
         console.error(`Meta lead ${event.leadgenId} processing failed:`, error)
       }

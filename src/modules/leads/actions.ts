@@ -21,6 +21,8 @@ import { findMatchingProperties } from '@/services/ai/matching.service'
 import { sendPropertyWhatsAppMessage, sendWhatsAppTextMessage } from '@/services/whatsapp/whatsapp.service'
 import { revertLeadStatusAfterSiteVisitCancellation } from '@/services/site-visit-status.service'
 import { z } from 'zod'
+import { isManagerLike } from '@/lib/permissions'
+import { getBranchContext } from '@/modules/branches/context'
 
 const aiRequirementsOverrideSchema = z.object({
   property_type: z.string().trim().max(100).nullable().optional(),
@@ -65,11 +67,24 @@ async function getContext() {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, organization_id, role')
+    .select('id, organization_id, role, role_id, branch_id')
     .eq('id', user.id)
-    .single() as { data: { id: string; organization_id: string; role: string } | null }
+    .single() as { data: { id: string; organization_id: string; role: string; role_id: string | null; branch_id: string | null } | null }
 
-  return profile ? { supabase, user, profile } : null
+  if (!profile) return null
+  const branchContext = await getBranchContext()
+  let branchId = branchContext?.branchId ?? profile.branch_id
+  if (branchContext?.isSuperadmin && !branchId) {
+    const { data: defaultBranch } = await supabase.from('branches').select('id')
+      .eq('organization_id', profile.organization_id).eq('is_default', true).eq('is_active', true).maybeSingle() as {
+        data: { id: string } | null
+      }
+    branchId = defaultBranch?.id ?? null
+  }
+  const { data: assignedRole } = profile.role_id
+    ? await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+    : { data: null }
+  return { supabase, user, profile: { ...profile, role: assignedRole?.role_key || profile.role }, branchId }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,8 +93,8 @@ import { LeadAssignmentService } from '@/services/lead-assignment.service'
 // ─────────────────────────────────────────────────────────────────────────────
 // AUTO-ASSIGN: Centralized Lead Assignment Engine (Round-robin / Least-busy)
 // ─────────────────────────────────────────────────────────────────────────────
-export async function autoAssignAgent(organizationId: string): Promise<string | null> {
-  return LeadAssignmentService.selectAgent(organizationId)
+export async function autoAssignAgent(organizationId: string, branchId?: string | null): Promise<string | null> {
+  return LeadAssignmentService.selectAgent(organizationId, branchId)
 }
 
 export async function updateLeadStatus(leadId: string, newStatus: string): Promise<ActionResult> {
@@ -204,15 +219,15 @@ export async function assignLeadAgentAction(leadId: string, agentId: string | nu
   try {
     const ctx = await getContext()
     if (!ctx) return { success: false, error: 'Not authenticated.' }
-    if (!['admin', 'sales_manager'].includes(ctx.profile.role)) {
+    if (!isManagerLike(ctx.profile.role)) {
       return { success: false, error: 'Only admins or sales managers can reassign leads.' }
     }
 
     const { data: lead, error: leadError } = await ctx.supabase.from('leads')
-      .select('id, assigned_to')
+      .select('id, assigned_to, branch_id')
       .eq('id', parsedLeadId.data)
       .eq('organization_id', ctx.profile.organization_id)
-      .maybeSingle() as { data: { id: string; assigned_to: string | null } | null; error: unknown }
+      .maybeSingle() as { data: { id: string; assigned_to: string | null; branch_id: string | null } | null; error: unknown }
     if (leadError) throw leadError
     if (!lead) return { success: false, error: 'Lead not found in your organization.' }
 
@@ -223,6 +238,7 @@ export async function assignLeadAgentAction(leadId: string, agentId: string | nu
         .eq('id', parsedAgentId.data)
         .eq('organization_id', ctx.profile.organization_id)
         .eq('is_active', true)
+        .eq('branch_id', lead.branch_id || '00000000-0000-0000-0000-000000000000')
         .maybeSingle() as { data: { id: string; full_name: string } | null; error: unknown }
       if (agentError) throw agentError
       if (!agent) return { success: false, error: 'Selected agent is not active in your organization.' }
@@ -254,6 +270,56 @@ export async function assignLeadAgentAction(leadId: string, agentId: string | nu
   } catch (error) {
     console.error('Failed to reassign lead:', error)
     return { success: false, error: error instanceof Error ? error.message : 'Could not reassign lead.' }
+  }
+}
+
+export async function transferLeadBranchAction(leadId: string, targetBranchId: string): Promise<ActionResult> {
+  const parsedLeadId = z.string().uuid().safeParse(leadId)
+  const parsedBranchId = z.string().uuid().safeParse(targetBranchId)
+  if (!parsedLeadId.success || !parsedBranchId.success) return { success: false, error: 'Choose a valid lead and branch.' }
+  try {
+    const context = await getBranchContext()
+    if (!context?.isSuperadmin) return { success: false, error: 'Only a superadmin can transfer leads between branches.' }
+    const admin = createAdminClient()
+    const { data: lead, error: leadError } = await admin.from('leads').select('id, branch_id, lifecycle_id')
+      .eq('id', parsedLeadId.data).eq('organization_id', context.organizationId).maybeSingle() as {
+        data: { id: string; branch_id: string | null; lifecycle_id: string | null } | null; error: unknown
+      }
+    if (leadError) throw leadError
+    if (!lead) return { success: false, error: 'Lead not found in your organization.' }
+    const { data: target, error: targetError } = await admin.from('branches').select('id, name')
+      .eq('id', parsedBranchId.data).eq('organization_id', context.organizationId).eq('is_active', true).maybeSingle() as {
+        data: { id: string; name: string } | null; error: unknown
+      }
+    if (targetError) throw targetError
+    if (!target) return { success: false, error: 'Select an active branch in your organization.' }
+    if (lead.branch_id === target.id) return { success: true, data: undefined, message: 'Lead is already in that branch.' }
+
+    const { data: oldBranch } = lead.branch_id
+      ? await admin.from('branches').select('name').eq('id', lead.branch_id).maybeSingle() as { data: { name: string } | null }
+      : { data: null }
+    const { data: actor } = await admin.from('profiles').select('full_name').eq('id', context.userId).maybeSingle() as { data: { full_name: string } | null }
+    const { error: updateError } = await admin.from('leads').update({ branch_id: target.id } as never)
+      .eq('id', lead.id).eq('organization_id', context.organizationId)
+    if (updateError) throw updateError
+    const { error: activityError } = await admin.from('lead_activities').insert({
+      lead_id: lead.id,
+      organization_id: context.organizationId,
+      performed_by: context.userId,
+      lifecycle_id: lead.lifecycle_id,
+      type: 'assignment',
+      title: `Lead transferred from ${oldBranch?.name || 'Unassigned'} to ${target.name} by ${actor?.full_name || 'Superadmin'}`,
+      body: 'Lead moved to another branch. Existing activity history has been preserved.',
+      metadata: { previous_branch_id: lead.branch_id, branch_id: target.id },
+    } as never)
+    if (activityError) console.error('Lead branch transfer succeeded but its activity could not be logged:', activityError)
+    revalidatePath('/leads')
+    revalidatePath(`/leads/${lead.id}`)
+    revalidatePath('/team')
+    return { success: true, data: undefined, message: `Lead transferred to ${target.name}.` }
+  } catch (error) {
+    console.error('Failed to transfer lead branch:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Could not transfer this lead.' }
   }
 }
 
@@ -788,10 +854,10 @@ export async function triggerPropertyCall(
     if (!share) return { success: false, error: 'This property link is invalid or expired.' }
 
     const { data: lead, error: leadError } = await admin.from('leads')
-      .select('id, organization_id')
+      .select('id, organization_id, branch_id')
       .eq('id', share.lead_id)
       .eq('organization_id', share.organization_id)
-      .maybeSingle() as { data: { id: string; organization_id: string } | null; error: unknown }
+      .maybeSingle() as { data: { id: string; organization_id: string; branch_id: string | null } | null; error: unknown }
     if (leadError) throw leadError
     if (!lead) return { success: false, error: 'The lead could not be found.' }
 
@@ -807,23 +873,25 @@ export async function triggerPropertyCall(
 
     const excludedAgentIds = new Set<string>()
     const tryAgent = async (agentId: string) => {
-      const { data: profile, error: profileError } = await admin.from('profiles')
+      let profileQuery = admin.from('profiles')
         .select('id')
         .eq('id', agentId)
         .eq('organization_id', lead.organization_id)
         .eq('is_active', true)
         .eq('is_available', true)
-        .maybeSingle() as { data: { id: string } | null; error: unknown }
+      if (lead.branch_id) profileQuery = profileQuery.eq('branch_id', lead.branch_id)
+      const { data: profile, error: profileError } = await profileQuery.maybeSingle() as { data: { id: string } | null; error: unknown }
       if (profileError) throw profileError
       if (!profile) return false
 
-      const { data: activeCall, error: activeCallError } = await admin.from('calls')
+      let activeCallQuery = admin.from('calls')
         .select('id')
         .eq('organization_id', lead.organization_id)
         .eq('agent_id', agentId)
         .in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
         .limit(1)
-        .maybeSingle() as { data: { id: string } | null; error: unknown }
+      if (lead.branch_id) activeCallQuery = activeCallQuery.eq('branch_id', lead.branch_id)
+      const { data: activeCall, error: activeCallError } = await activeCallQuery.maybeSingle() as { data: { id: string } | null; error: unknown }
       if (activeCallError) throw activeCallError
       if (activeCall) return false
       return CallService.triggerAgentCallForAgent(lead.id, agentId, { isPriority: true })
@@ -842,7 +910,8 @@ export async function triggerPropertyCall(
       const agent = await getNextAutoCallAgent(
         lead.organization_id,
         useGlobalOrder ? null : share.property_id,
-        Array.from(excludedAgentIds)
+        Array.from(excludedAgentIds),
+        lead.branch_id
       )
       if (!agent && !useGlobalOrder) {
         useGlobalOrder = true
@@ -856,11 +925,13 @@ export async function triggerPropertyCall(
       }
     }
 
-    const { data: orgAgents, error: agentsError } = await admin.from('profiles')
+    let orgAgentsQuery = admin.from('profiles')
       .select('id')
       .eq('organization_id', lead.organization_id)
       .eq('is_active', true)
-      .in('role', ['sales_agent', 'sales_manager', 'admin', 'field_executive']) as {
+      .in('role', ['sales_agent', 'sales_manager', 'admin', 'field_executive'])
+    if (lead.branch_id) orgAgentsQuery = orgAgentsQuery.eq('branch_id', lead.branch_id)
+    const { data: orgAgents, error: agentsError } = await orgAgentsQuery as {
         data: Array<{ id: string }> | null; error: unknown
       }
     if (agentsError) throw agentsError
@@ -1082,10 +1153,11 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
   }
 
   // Auto-assign an agent
-  const assignedTo = await autoAssignAgent(profile.organization_id)
+  const assignedTo = await autoAssignAgent(profile.organization_id, ctx.branchId)
 
   const insertData = {
     organization_id: profile.organization_id,
+    branch_id: ctx.branchId,
     full_name: data.full_name,
     phone: data.phone,
     email: data.email || null,

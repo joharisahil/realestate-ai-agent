@@ -29,10 +29,15 @@ function LoginForm() {
     setServerError(null)
     const result = await signInAction(data)
     if (result.success) {
-      const destination = result.data.role?.toLowerCase() === 'receptionist'
-        ? '/reception'
-        : (nextPath || '/dashboard')
-      router.replace(destination)
+      const role = (result.data?.role || '').toLowerCase()
+      const hasBranch = result.data?.hasBranchSelection ?? false
+
+      let target = nextPath
+      if (role === 'receptionist') target = '/reception'
+      else if (role === 'superadmin' && !hasBranch) target = '/branches'
+      else if (!target || target === '/') target = '/dashboard'
+
+      window.location.replace(target)
     } else {
       setServerError(result.error)
     }
@@ -51,7 +56,6 @@ function LoginForm() {
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-        {/* Server Error */}
         {serverError && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
@@ -63,7 +67,6 @@ function LoginForm() {
           </motion.div>
         )}
 
-        {/* Email */}
         <div className="space-y-1.5">
           <label className="text-sm font-medium text-zinc-300" htmlFor="email">
             Email
@@ -84,7 +87,6 @@ function LoginForm() {
           )}
         </div>
 
-        {/* Password */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <label className="text-sm font-medium text-zinc-300" htmlFor="password">
@@ -121,7 +123,6 @@ function LoginForm() {
           )}
         </div>
 
-        {/* Submit */}
         <button
           type="submit"
           disabled={isSubmitting}
@@ -138,7 +139,6 @@ function LoginForm() {
         </button>
       </form>
 
-      {/* Sign up link */}
       <p className="mt-6 text-center text-sm text-zinc-500">
         Don&apos;t have an account?{' '}
         <Link
@@ -154,12 +154,14 @@ function LoginForm() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={
-      <div className="glass-card rounded-2xl p-8 flex flex-col items-center justify-center min-h-[350px]">
-        <Loader2 className="w-8 h-8 text-rose-400 animate-spin mb-4" />
-        <p className="text-zinc-400 text-sm">Loading security gate...</p>
-      </div>
-    }>
+    <Suspense
+      fallback={
+        <div className="glass-card rounded-2xl p-8 flex flex-col items-center justify-center min-h-[350px]">
+          <Loader2 className="w-8 h-8 text-rose-400 animate-spin mb-4" />
+          <p className="text-zinc-400 text-sm">Loading security gate...</p>
+        </div>
+      }
+    >
       <LoginForm />
     </Suspense>
   )

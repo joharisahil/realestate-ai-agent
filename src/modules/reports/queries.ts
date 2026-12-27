@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { applyBranchScope, getBranchContext } from '@/modules/branches/context'
 import { LEAD_SOURCE_LABELS } from '@/utils/constants'
 
 export interface SourceReport {
@@ -53,12 +54,18 @@ export interface ReportsSummary {
 
 export async function getReportsSummary(organizationId: string): Promise<ReportsSummary> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) {
+    return { total_leads: 0, sources: [], temperatures: { hot: 0, warm: 0, cold: 0 }, funnel: [], agents: [], calls: { total_calls: 0, inbound_calls: 0, outbound_calls: 0, completed_calls: 0, missed_calls: 0, average_duration: 0 } }
+  }
 
   // 1. Fetch all leads for organization
-  const { data: leads } = await supabase
+  let leadsQuery = supabase
     .from('leads')
     .select('id, source, lead_temperature, lead_status, assigned_agent_id')
-    .eq('organization_id', organizationId) as { data: any[] | null }
+    .eq('organization_id', organizationId)
+  leadsQuery = applyBranchScope(leadsQuery, branchContext) as typeof leadsQuery
+  const { data: leads } = await leadsQuery as { data: any[] | null }
 
   const allLeads = leads ?? []
   const totalLeads = allLeads.length
@@ -143,11 +150,13 @@ export async function getReportsSummary(organizationId: string): Promise<Reports
   })
 
   // ── D. AGENT PERFORMANCE ──────────────────────────────────────
-  const { data: profiles } = await supabase
+  let profilesQuery = supabase
     .from('profiles')
     .select('id, full_name, avatar_url')
     .eq('organization_id', organizationId)
-    .eq('is_active', true) as { data: any[] | null }
+    .eq('is_active', true)
+  profilesQuery = applyBranchScope(profilesQuery, branchContext) as typeof profilesQuery
+  const { data: profiles } = await profilesQuery as { data: any[] | null }
 
   const activeProfiles = profiles ?? []
 
@@ -172,10 +181,12 @@ export async function getReportsSummary(organizationId: string): Promise<Reports
   }).sort((a, b) => b.won_leads - a.won_leads)
 
   // ── E. CALLS ANALYTICS ─────────────────────────────────────────
-  const { data: calls } = await supabase
+  let callsQuery = supabase
     .from('calls')
     .select('direction, status, duration')
-    .eq('organization_id', organizationId) as { data: any[] | null }
+    .eq('organization_id', organizationId)
+  callsQuery = applyBranchScope(callsQuery, branchContext) as typeof callsQuery
+  const { data: calls } = await callsQuery as { data: any[] | null }
 
   const allCalls = calls ?? []
   const total_calls = allCalls.length

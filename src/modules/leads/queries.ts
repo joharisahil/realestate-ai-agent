@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { applyBranchScope, getBranchContext } from '@/modules/branches/context'
 
 export interface PaginatedLeadFilters {
   search?: string
@@ -38,27 +38,27 @@ export interface LeadListItem {
 }
 
 async function getOrganizationContext() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return null
-
-  const { data: profile, error } = await supabase
-    .from('profiles')
-    .select('organization_id')
-    .eq('id', user.id)
-    .maybeSingle() as { data: { organization_id: string } | null; error: unknown }
-
-  if (error || !profile) return null
-  return { supabase, organizationId: profile.organization_id }
+  return getBranchContext()
 }
 
 export async function getPendingCallQueueCount(): Promise<number> {
   const context = await getOrganizationContext()
   if (!context) return 0
-  const { count, error } = await context.supabase.from('call_queue')
+  let leadIds: string[] | null = null
+  if (!context.isSuperadmin || context.branchId) {
+    if (!context.branchId) return 0
+    const { data: branchLeads, error: leadError } = await context.supabase.from('leads').select('id')
+      .eq('organization_id', context.organizationId).eq('branch_id', context.branchId) as { data: Array<{ id: string }> | null; error: unknown }
+    if (leadError) return 0
+    leadIds = (branchLeads ?? []).map(lead => lead.id)
+    if (!leadIds.length) return 0
+  }
+  let query = context.supabase.from('call_queue')
     .select('id', { count: 'exact', head: true })
     .eq('organization_id', context.organizationId)
     .eq('status', 'pending')
+  if (leadIds) query = query.in('lead_id', leadIds)
+  const { count, error } = await query
   if (error) {
     console.error('Could not load pending call queue count:', error)
     return 0
@@ -78,6 +78,7 @@ export async function getLeadStats(organizationId?: string): Promise<LeadsStats>
       .from('leads')
       .select('id', { count: 'exact', head: true })
       .eq('organization_id', context.organizationId)
+    query = applyBranchScope(query, context) as typeof query
     if (filter) query = query.eq(filter.column, filter.value)
     const { count, error } = await query
     if (error) throw error
@@ -129,6 +130,7 @@ export async function getLeadsWithFilters(filters: PaginatedLeadFilters = {}) {
       .from('leads')
       .select(`id, full_name, phone, email, source, status, priority, interested_in, budget_min, budget_max, location_preference, created_at, last_activity_at, next_follow_up, assigned_to, metadata, profiles:assigned_to ( full_name, avatar_url )`, { count: 'exact' })
       .eq('organization_id', context.organizationId)
+    query = applyBranchScope(query, context)
 
     if (search) {
       query = query.or(`full_name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%`)
@@ -145,12 +147,13 @@ export async function getLeadsWithFilters(filters: PaginatedLeadFilters = {}) {
   const [pageData, stats] = await Promise.all([queryPromise, getLeadStats(context.organizationId)])
   if (!pageData.leads.length) return { ...pageData, stats }
 
-  const { data: analyzedCalls, error: callsError } = await context.supabase
+  let callsQuery = context.supabase
     .from('calls')
     .select('lead_id, ai_approved, ai_insights, created_at')
     .eq('organization_id', context.organizationId)
     .in('lead_id', pageData.leads.map(lead => lead.id))
-    .order('created_at', { ascending: false }) as {
+  callsQuery = applyBranchScope(callsQuery, context) as typeof callsQuery
+  const { data: analyzedCalls, error: callsError } = await callsQuery.order('created_at', { ascending: false }) as {
       data: Array<{ lead_id: string; ai_approved: boolean; ai_insights: unknown; created_at: string }> | null
       error: unknown
     }

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getLeadRoutingPropertyId, getNextAutoCallAgent } from '@/services/auto-call-routing.service'
 import { CallService } from '@/services/call.service'
-import { dequeueNext, getOrganizationCallSettings, isWithinBusinessHours } from '@/services/queue.service'
+import { dequeueNext, getNextCallWindow, getOrganizationCallSettings, isWithinBusinessHours } from '@/services/queue.service'
 
 export const maxDuration = 60
 
@@ -53,15 +53,6 @@ export async function GET(request: NextRequest) {
     let skipped = 0
 
     for (const organizationId of organizationIds) {
-      const settings = await getOrganizationCallSettings(organizationId)
-      const withinBusinessHours = isWithinBusinessHours(new Date(), settings)
-      console.log('[process-call-queue] Business-hours check:', {
-        organizationId,
-        isWithinBusinessHours: withinBusinessHours,
-        settings,
-      })
-      if (!withinBusinessHours) continue
-
       const { data: activeCalls, error: activeCallError } = await admin.from('calls')
         .select('agent_id').eq('organization_id', organizationId)
         .in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
@@ -95,9 +86,9 @@ export async function GET(request: NextRequest) {
         organization_id: organizationId,
       })
       const { data: lead, error: leadError } = await admin.from('leads')
-        .select('id, organization_id, interested_in, metadata')
+        .select('id, organization_id, interested_in, metadata, branch_id')
         .eq('id', item.lead_id).eq('organization_id', organizationId).maybeSingle() as {
-          data: { id: string; organization_id: string; interested_in: string | null; metadata: unknown } | null
+          data: { id: string; organization_id: string; interested_in: string | null; metadata: unknown; branch_id: string | null } | null
           error: { message: string } | null
         }
       if (leadError || !lead) {
@@ -106,11 +97,50 @@ export async function GET(request: NextRequest) {
         continue
       }
 
-      const propertyId = await getLeadRoutingPropertyId(organizationId, lead.interested_in, lead.metadata)
+      let leadBranchId = lead.branch_id
+      if (!leadBranchId) {
+        const { data: defaultBranch, error: defaultBranchError } = await admin.from('branches')
+          .select('id').eq('organization_id', organizationId).eq('is_default', true).eq('is_active', true).maybeSingle() as {
+            data: { id: string } | null
+            error: { message: string } | null
+          }
+        if (defaultBranchError) throw defaultBranchError
+        leadBranchId = defaultBranch?.id ?? null
+        if (leadBranchId) {
+          await admin.from('leads').update({ branch_id: leadBranchId } as never)
+            .eq('id', lead.id).eq('organization_id', organizationId)
+        }
+      }
+      if (!leadBranchId) {
+        console.warn('[process-call-queue] Lead has no branch and no active default branch; deferring:', lead.id)
+        await admin.from('call_queue').update({
+          status: 'pending',
+          attempts: Math.max(0, item.attempts - 1),
+          scheduled_at: new Date(Date.now() + 60_000).toISOString(),
+        } as never).eq('id', item.id).eq('status', 'processing')
+        deferred++
+        continue
+      }
+
+      const settings = await getOrganizationCallSettings(organizationId, leadBranchId)
+      const withinBusinessHours = isWithinBusinessHours(new Date(), settings)
+      console.log('[process-call-queue] Branch business-hours check:', { organizationId, branchId: leadBranchId, isWithinBusinessHours: withinBusinessHours, settings })
+      if (!withinBusinessHours) {
+        const nextWindow = getNextCallWindow(new Date(), settings)
+        await admin.from('call_queue').update({
+          status: 'pending',
+          attempts: Math.max(0, item.attempts - 1),
+          scheduled_at: nextWindow.scheduledAt.toISOString(),
+        } as never).eq('id', item.id).eq('status', 'processing')
+        deferred++
+        continue
+      }
+
+      const propertyId = await getLeadRoutingPropertyId(organizationId, lead.interested_in, lead.metadata, leadBranchId)
       const excludedAgentIds = Array.from(new Set([...busyAgentIds, ...(item.excluded_agent_ids || [])]))
-      const agent = await getNextAutoCallAgent(organizationId, propertyId, excludedAgentIds)
+      const agent = await getNextAutoCallAgent(organizationId, propertyId, excludedAgentIds, leadBranchId)
       if (!agent) {
-        const untriedGlobalAgent = await getNextAutoCallAgent(organizationId, null, excludedAgentIds)
+        const untriedGlobalAgent = await getNextAutoCallAgent(organizationId, null, excludedAgentIds, leadBranchId)
         if (item.attempts > 1 && !untriedGlobalAgent) {
           await admin.from('call_queue').update({ status: 'failed' } as never).eq('id', item.id).eq('status', 'processing')
           await admin.from('lead_activities').insert({

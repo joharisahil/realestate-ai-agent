@@ -13,6 +13,7 @@ export type Activity = Database['public']['Tables']['activities']['Row']
 export type Followup = Database['public']['Tables']['followups']['Row']
 export type Attendance = Database['public']['Tables']['attendance']['Row']
 export type Notification = Database['public']['Tables']['notifications']['Row']
+export type Branch = Database['public']['Tables']['branches']['Row']
 
 // Common response type for server actions
 export type ActionResult<T = void> =

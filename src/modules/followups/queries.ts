@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { applyBranchScope, getBranchContext } from '@/modules/branches/context'
 
 export interface FollowUpDetail {
   id: string
@@ -43,6 +44,8 @@ export async function getFollowUps(
   } = {}
 ): Promise<FollowUpDetail[]> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) return []
 
   let query = supabase
     .from('followups')
@@ -52,6 +55,7 @@ export async function getFollowUps(
       profiles:assigned_to ( full_name, avatar_url )
     `)
     .eq('organization_id', organizationId)
+  query = applyBranchScope(query, branchContext) as typeof query
 
   if (filters.assignedTo) {
     query = query.eq('assigned_to', filters.assignedTo)
@@ -103,6 +107,8 @@ export async function getFollowUps(
 
 export async function getFollowUpsForLead(leadId: string, lifecycleId?: string | null): Promise<FollowUpDetail[]> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext) return []
 
   let query = supabase
     .from('followups')
@@ -112,6 +118,7 @@ export async function getFollowUpsForLead(leadId: string, lifecycleId?: string |
       profiles:assigned_to ( full_name, avatar_url )
     `)
     .eq('lead_id', leadId)
+  query = applyBranchScope(query, branchContext) as typeof query
   if (lifecycleId) query = (query as any).eq('lifecycle_id', lifecycleId)
   const { data, error } = await query.order('due_at', { ascending: true }) as { data: FollowUpDetail[] | null, error: any }
 
@@ -125,11 +132,14 @@ export async function getFollowUpsForLead(leadId: string, lifecycleId?: string |
 
 export async function getFollowUpStats(organizationId: string, assignedTo?: string): Promise<FollowUpStats> {
   const supabase = await createClient()
+  const branchContext = await getBranchContext()
+  if (!branchContext || branchContext.organizationId !== organizationId) return { overdue: 0, today: 0, upcoming: 0, completed: 0, totalPending: 0 }
 
   let query = supabase
     .from('followups')
     .select('status, due_at')
     .eq('organization_id', organizationId)
+  query = applyBranchScope(query, branchContext) as typeof query
 
   if (assignedTo) {
     query = query.eq('assigned_to', assignedTo)

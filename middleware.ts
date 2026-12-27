@@ -1,15 +1,12 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { type NextRequest, NextResponse } from 'next/server'
+import { isAdminLike, isSuperadmin as isSuperadminRole } from '@/lib/permissions'
 
-// Routes that do NOT require authentication
-const PUBLIC_ROUTES = [
-  '/login',
-  '/signup',
-  '/forgot-password',
-  '/reset-password',
-]
+const ACTIVE_BRANCH_COOKIE = 'active_branch_id'
+const LEGACY_ACTIVE_BRANCH_COOKIE = 'estateflow_active_branch'
 
-// Routes that are always accessible (API webhooks, static files etc.)
+const PUBLIC_ROUTES = ['/login', '/signup', '/forgot-password', '/reset-password']
+
 const ALWAYS_PUBLIC_PREFIXES = [
   '/api/webhooks/',
   '/api/public/',
@@ -28,10 +25,17 @@ function preventAuthenticatedPageCaching(response: NextResponse) {
   return response
 }
 
+function resolveEffectiveRole(profileRole?: string | null, roleKey?: string | null) {
+  const p = (profileRole || '').trim().toLowerCase()
+  const r = (roleKey || '').trim().toLowerCase()
+  // FIX: superadmin on profile always wins
+  if (p === 'superadmin') return 'superadmin'
+  return r || p
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  // Always allow webhook endpoints and static assets
   if (ALWAYS_PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
     return NextResponse.next()
   }
@@ -46,7 +50,6 @@ export async function middleware(request: NextRequest) {
         getAll() {
           return request.cookies.getAll()
         },
-        // FIX: Explicitly type cookiesToSet
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           cookiesToSet.forEach(({ name, value, options }) => {
             request.cookies.set({ name, value, ...options })
@@ -58,7 +61,6 @@ export async function middleware(request: NextRequest) {
     }
   )
 
-  // Refresh session — IMPORTANT: do not remove
   const {
     data: { user },
   } = await supabase.auth.getUser()
@@ -67,7 +69,6 @@ export async function middleware(request: NextRequest) {
     (route) => pathname === route || pathname.startsWith(route)
   )
 
-  // Redirect unauthenticated users to login
   if (!user && !isPublicRoute) {
     const loginUrl = request.nextUrl.clone()
     loginUrl.pathname = '/login'
@@ -75,27 +76,34 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl)
   }
 
-  // Redirect authenticated users away from auth pages
   if (user && isPublicRoute) {
     const homeUrl = request.nextUrl.clone()
-    const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle() as {
-      data: { role: string | null } | null
+    const { data: profile } = await supabase.from('profiles').select('role, role_id').eq('id', user.id).maybeSingle() as {
+      data: { role: string | null; role_id: string | null } | null
     }
-    homeUrl.pathname = profile?.role?.toLowerCase() === 'receptionist' ? '/reception' : '/dashboard'
+    let roleKey: string | null = null
+    if (profile?.role_id) {
+      const { data: roleRecord } = await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+      roleKey = roleRecord?.role_key || null
+    }
+    const role = resolveEffectiveRole(profile?.role, roleKey)
+    const branchSelected = request.cookies.get(ACTIVE_BRANCH_COOKIE)?.value != null || request.cookies.get(LEGACY_ACTIVE_BRANCH_COOKIE)?.value != null
+    homeUrl.pathname = role === 'receptionist' ? '/reception' : isSuperadminRole(role) && !branchSelected ? '/branches' : '/dashboard'
     homeUrl.search = ''
     return preventAuthenticatedPageCaching(NextResponse.redirect(homeUrl))
   }
 
-  // Resolve profile role and permissions on authenticated app routes. This keeps
-  // sidebar and direct URL access in sync after an administrator changes a role.
   if (user && !pathname.startsWith('/api/')) {
     const { data: profile } = await supabase
       .from('profiles')
-      .select('role, roles(permissions)')
+      .select('role, role_id, branch_id, roles(role_key, permissions)')
       .eq('id', user.id)
-      .single() as { data: { role: string | null; roles: { permissions: Record<string, boolean> } | null } | null }
+      .single() as { data: { role: string | null; role_id: string | null; branch_id: string | null; roles: { role_key: string; permissions: Record<string, boolean> } | null } | null }
 
-    const isReceptionist = profile?.role?.toLowerCase() === 'receptionist'
+    // FIX: superadmin on profile wins over joined role key
+    const effectiveRole = resolveEffectiveRole(profile?.role, profile?.roles?.role_key)
+    const isReceptionist = effectiveRole === 'receptionist'
+    const isSuperadmin = isSuperadminRole(effectiveRole)
     const isReceptionRoute = pathname === '/reception' || pathname.startsWith('/reception/')
     const isSettingsRoute = pathname === '/settings' || pathname.startsWith('/settings/')
     if (isReceptionist && !isReceptionRoute && !isSettingsRoute) {
@@ -107,14 +115,26 @@ export async function middleware(request: NextRequest) {
       return preventAuthenticatedPageCaching(redirectResponse)
     }
 
+    const branchSelected = request.cookies.get(ACTIVE_BRANCH_COOKIE)?.value != null || request.cookies.get(LEGACY_ACTIVE_BRANCH_COOKIE)?.value != null
+    const isBranchesRoute = pathname === '/branches' || pathname.startsWith('/branches/')
+    const isBranchSettingsRoute = pathname === '/settings/branches' || pathname.startsWith('/settings/branches/')
+    if (isSuperadmin && !branchSelected && !isBranchesRoute && !isBranchSettingsRoute) {
+      const branchUrl = request.nextUrl.clone()
+      branchUrl.pathname = '/branches'
+      branchUrl.search = ''
+      const redirectResponse = NextResponse.redirect(branchUrl)
+      supabaseResponse.cookies.getAll().forEach((cookie) => redirectResponse.cookies.set(cookie))
+      return preventAuthenticatedPageCaching(redirectResponse)
+    }
+
     const permissions = profile?.roles?.permissions
     const isLeadRoute = pathname === '/leads' || pathname.startsWith('/leads/')
     const isReceptionPage = pathname === '/reception' || pathname.startsWith('/reception/')
-    const allowed = isLeadRoute
+    const allowed = isAdminLike(effectiveRole) || (isLeadRoute
       ? permissions?.can_view_leads === true
       : isReceptionPage
         ? isReceptionist || permissions?.can_view_reception === true
-        : true
+        : true)
 
     if ((isLeadRoute || isReceptionPage) && !allowed) {
       const deniedUrl = request.nextUrl.clone()

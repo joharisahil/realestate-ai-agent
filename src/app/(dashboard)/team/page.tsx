@@ -11,6 +11,7 @@ import {
   toggleAvailabilityAction,
   type TeamMember
 } from '@/modules/team/actions'
+import { isManagerLike } from '@/lib/permissions'
 
 export default function TeamPage() {
   const [members, setMembers] = useState<TeamMember[]>([])
@@ -33,11 +34,15 @@ export default function TeamPage() {
       setCurrentUserId(user.id)
       const { data: profile } = await supabase
         .from('profiles')
-        .select('role')
+        .select('role, role_id')
         .eq('id', user.id)
-        .single() as { data: { role: string } | null }
+        .single() as { data: { role: string; role_id: string | null } | null }
+
+      const { data: assignedRole } = profile?.role_id
+        ? await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+        : { data: null }
       
-      if (profile) setCurrentUserRole(profile.role)
+      if (profile) setCurrentUserRole(assignedRole?.role_key || profile.role)
     }
 
     const res = await getOrgMembersAction()
@@ -197,7 +202,7 @@ export default function TeamPage() {
             const isRoutableAgent = ['sales_agent', 'sales_manager', 'admin', 'field_executive'].includes(routingRoleKey)
             const roleDetails = formatRole(member.assigned_role_name || member.assigned_role_key || member.role)
             const isEditingSelf = currentUserId === member.id
-            const canEdit = isEditingSelf || ['admin', 'sales_manager'].includes(currentUserRole || '')
+            const canEdit = isEditingSelf || isManagerLike(currentUserRole)
 
             return (
               <div

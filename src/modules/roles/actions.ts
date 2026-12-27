@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import type { ActionResult, Json } from '@/types'
+import { isAdminLike } from '@/lib/permissions'
 
 export interface RoleRecord {
   id: string
@@ -22,7 +23,7 @@ async function getRoleAdminContext() {
   const { data: role } = profile.role_id
     ? await supabase.from('roles').select('role_key, permissions').eq('id', profile.role_id).single() as { data: { role_key: string; permissions: Record<string, boolean> } | null }
     : { data: null }
-  if (profile.role !== 'admin' && role?.role_key !== 'admin' && !role?.permissions?.can_manage_users) return null
+  if (!isAdminLike(profile.role) && !isAdminLike(role?.role_key) && !role?.permissions?.can_manage_users) return null
   return { supabase, organizationId: profile.organization_id }
 }
 

@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { getBranchContext } from '@/modules/branches/context'
 
 // Root redirects to login or dashboard based on auth state
 // The middleware handles this too, but this ensures SSR correctness
@@ -8,13 +9,10 @@ export default async function RootPage() {
   const { data: { user } } = await supabase.auth.getUser()
 
   if (user) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .maybeSingle() as { data: { role: string | null } | null }
-
-    redirect(profile?.role?.toLowerCase() === 'receptionist' ? '/reception' : '/dashboard')
+    const context = await getBranchContext()
+    if (context?.role.toLowerCase() === 'receptionist') redirect('/reception')
+    if (context?.isSuperadmin && !context.hasBranchSelection) redirect('/branches')
+    redirect('/dashboard')
   } else {
     redirect('/login')
   }

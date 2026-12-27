@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { AttendanceService } from '@/services/attendance.service'
 import type { Attendance, ActionResult } from '@/types'
 import { revalidatePath } from 'next/cache'
+import { isManagerLike } from '@/lib/permissions'
 
 /**
  * Helper to fetch authenticated user context
@@ -15,11 +16,15 @@ async function getContext() {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, organization_id, role')
+    .select('id, organization_id, role, role_id')
     .eq('id', user.id)
-    .single() as { data: { id: string; organization_id: string; role: string } | null }
+    .single() as { data: { id: string; organization_id: string; role: string; role_id: string | null } | null }
 
-  return profile ? { supabase, user, profile } : null
+  if (!profile) return null
+  const { data: role } = profile.role_id
+    ? await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+    : { data: null }
+  return { supabase, user, profile: { ...profile, role: role?.role_key || profile.role } }
 }
 
 /**
@@ -126,7 +131,7 @@ export async function getOrgAttendanceTodayAction(): Promise<
   const ctx = await getContext()
   if (!ctx) return { success: false, error: 'Not authenticated' }
 
-  if (!['admin', 'sales_manager'].includes(ctx.profile.role)) {
+  if (!isManagerLike(ctx.profile.role)) {
     return { success: false, error: 'Unauthorized. Managers and admins only.' }
   }
 

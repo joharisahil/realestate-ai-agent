@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import type { ActionResult } from '@/types'
+import { isAdminLike, isManagerLike } from '@/lib/permissions'
 
 // Helper to get profile and org
 async function getContext() {
@@ -12,11 +13,15 @@ async function getContext() {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, organization_id, role, is_available')
+    .select('id, organization_id, role, role_id, is_available')
     .eq('id', user.id)
-    .single() as { data: { id: string; organization_id: string; role: string; is_available: boolean } | null }
+    .single() as { data: { id: string; organization_id: string; role: string; role_id: string | null; is_available: boolean } | null }
 
-  return profile ? { supabase, user, profile } : null
+  if (!profile) return null
+  const { data: roleRecord } = profile.role_id
+    ? await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+    : { data: null }
+  return { supabase, user, profile: { ...profile, role: roleRecord?.role_key || profile.role } }
 }
 
 export async function updateOrgSettingsAction(input: {
@@ -29,7 +34,7 @@ export async function updateOrgSettingsAction(input: {
   const { profile, supabase } = ctx
 
   // Verify only admins/managers can update organization settings
-  if (profile.role !== 'admin' && profile.role !== 'sales_manager') {
+  if (!isManagerLike(profile.role)) {
     return { success: false, error: 'Unauthorized. Admins or Managers only.' }
   }
 
@@ -72,7 +77,7 @@ export async function updateBusinessHoursAction(input: {
   const ctx = await getContext()
   if (!ctx) return { success: false, error: 'Not authenticated' }
   const { profile, supabase } = ctx
-  if (profile.role !== 'admin') return { success: false, error: 'Only organization admins can update business hours.' }
+  if (!isAdminLike(profile.role)) return { success: false, error: 'Only organization admins can update business hours.' }
 
   const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
   const startMinute = Number(input.start?.slice(0, 2)) * 60 + Number(input.start?.slice(3))
@@ -117,7 +122,7 @@ export async function updateOfficeDetailsAction(input: {
   const ctx = await getContext()
   if (!ctx) return { success: false, error: 'Not authenticated' }
   const { profile, supabase } = ctx
-  if (profile.role !== 'admin') return { success: false, error: 'Only organization admins can update office details.' }
+  if (!isAdminLike(profile.role)) return { success: false, error: 'Only organization admins can update office details.' }
 
   const officeAddress = input.officeAddress.trim().slice(0, 500)
   const officeMapUrl = input.officeMapUrl.trim().slice(0, 2000)

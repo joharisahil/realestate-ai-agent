@@ -21,16 +21,20 @@ export default function UserInviteForm({
   users,
   currentUserId,
   canManageUsers,
+  isSuperadmin,
+  branches,
 }: {
   roles: RoleRecord[]
   users: ManagedUser[]
   currentUserId: string
   canManageUsers: boolean
+  isSuperadmin: boolean
+  branches: Array<{ id: string; name: string }>
 }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [form, setForm] = useState({ full_name: '', email: '', phone: '', role_id: roles.find((r) => r.role_key.toLowerCase() === 'sales_agent')?.id || roles[0]?.id || '' })
+  const [form, setForm] = useState({ full_name: '', email: '', phone: '', role_id: roles.find((r) => r.role_key.toLowerCase() === 'sales_agent')?.id || roles[0]?.id || '', branch_id: branches.find((branch) => branch.id)?.id || '' })
   const [editingUser, setEditingUser] = useState<ManagedUser | null>(null)
   const [editRoleId, setEditRoleId] = useState('')
   const [editIsActive, setEditIsActive] = useState(true)
@@ -90,6 +94,8 @@ export default function UserInviteForm({
   }
 
   const roleNames = new Map(roles.map((role) => [role.id, role.role_key]))
+  const selectedRoleIsSuperadmin = (roleNames.get(form.role_id) || '').toLowerCase() === 'superadmin'
+  const visibleRoles = roles.filter((role) => isSuperadmin || role.role_key.toLowerCase() !== 'superadmin')
   const displayRole = (user: ManagedUser) => {
     const roleKey = (user.role_id && roleNames.get(user.role_id)) || user.role
     return roleKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) || 'Unassigned'
@@ -99,7 +105,9 @@ export default function UserInviteForm({
     <form onSubmit={submit} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2">
       <h3 className="font-semibold text-slate-900 sm:col-span-2">Add User</h3>
       {(['full_name', 'email', 'phone'] as const).map((key) => <label key={key} className="block text-sm font-medium capitalize text-slate-700">{key.replace('_', ' ')}<input required={key !== 'phone'} type={key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-slate-900 outline-none focus:ring-2 focus:ring-blue-500" /></label>)}
-      <label className="block text-sm font-medium text-slate-700">Role<select required value={form.role_id} onChange={(e) => setForm({ ...form, role_id: e.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 focus:ring-2 focus:ring-blue-500">{roles.map((role) => <option key={role.id} value={role.id}>{role.role_key}</option>)}</select></label>
+      <label className="block text-sm font-medium text-slate-700">Role<select required value={form.role_id} onChange={(e) => setForm({ ...form, role_id: e.target.value, branch_id: branches[0]?.id || '' })} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 focus:ring-2 focus:ring-blue-500">{visibleRoles.map((role) => <option key={role.id} value={role.id}>{role.role_key}</option>)}</select></label>
+      {isSuperadmin && !selectedRoleIsSuperadmin && <label className="block text-sm font-medium text-slate-700">Branch<select required value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: e.target.value })} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 focus:ring-2 focus:ring-blue-500"><option value="">Select branch</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
+      {isSuperadmin && selectedRoleIsSuperadmin && <p className="text-xs text-slate-500">Superadmin users are not assigned to a branch.</p>}
       {message && <p role="status" className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700 sm:col-span-2">{message}</p>}
       <div className="sm:col-span-2"><button disabled={busy || !form.role_id} className="rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{busy ? <><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Creating…</> : 'Add User'}</button></div>
     </form>
@@ -115,7 +123,7 @@ export default function UserInviteForm({
         <div className="flex items-center justify-between"><div><h3 id="edit-user-title" className="text-lg font-semibold text-slate-900">Edit user</h3><p className="mt-1 text-sm text-slate-500">Update role and account status.</p></div><button type="button" disabled={editBusy} onClick={() => setEditingUser(null)} aria-label="Close" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button></div>
         <label className="block text-sm font-medium text-slate-700">Name<input readOnly value={editingUser.full_name} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-600" /></label>
         <label className="block text-sm font-medium text-slate-700">Email<input readOnly value={editingUser.email} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-600" /></label>
-        <label className="block text-sm font-medium text-slate-700">Role<select required value={editRoleId} onChange={(e) => setEditRoleId(e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 focus:ring-2 focus:ring-blue-500">{roles.map((role) => <option key={role.id} value={role.id}>{role.role_key}</option>)}</select></label>
+        <label className="block text-sm font-medium text-slate-700">Role<select required value={editRoleId} onChange={(e) => setEditRoleId(e.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 focus:ring-2 focus:ring-blue-500">{visibleRoles.map((role) => <option key={role.id} value={role.id}>{role.role_key}</option>)}</select></label>
         <label className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-3 text-sm font-medium text-slate-700"><span>Active account</span><input type="checkbox" checked={editIsActive} onChange={(e) => setEditIsActive(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" /></label>
         {actionMessage && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{actionMessage}</p>}
         <button disabled={editBusy || !editRoleId} className="flex w-full items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{editBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save changes'}</button>

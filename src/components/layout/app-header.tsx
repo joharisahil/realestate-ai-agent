@@ -17,6 +17,7 @@ interface AppHeaderProps {
   orgName: string
   avatarUrl: string | null
   onMenuClick: () => void
+  branchSwitcher?: React.ReactNode
 }
 
 const getNotificationIcon = (type: string) => {
@@ -49,7 +50,7 @@ const getNotificationBg = (type: string) => {
   }
 }
 
-export default function AppHeader({ userId, userName, userEmail, orgName, avatarUrl, onMenuClick }: AppHeaderProps) {
+export default function AppHeader({ userId, userName, userEmail, orgName, avatarUrl, onMenuClick, branchSwitcher }: AppHeaderProps) {
   const [isOpen, setIsOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const router = useRouter()
@@ -111,6 +112,7 @@ export default function AppHeader({ userId, userName, userEmail, orgName, avatar
 
       {/* Right: Notifications + Avatar */}
       <div className="flex items-center gap-3">
+        {branchSwitcher}
         {/* Notification bell container */}
         <div className="relative" ref={dropdownRef}>
           <button

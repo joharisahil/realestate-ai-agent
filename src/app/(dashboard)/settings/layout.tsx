@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import SettingsNavigation from '@/components/settings/settings-navigation'
+import { getBranchContext } from '@/modules/branches/context'
+import { isAdminLike } from '@/lib/permissions'
 
 export default async function SettingsLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -21,12 +23,13 @@ export default async function SettingsLayout({ children }: { children: React.Rea
   }
 
   const canManageUsers = user.email === 'sonu.owner@estateflow.in'
-    || profile?.role === 'admin'
-    || assignedRole?.role_key === 'admin'
+    || isAdminLike(profile?.role)
+    || isAdminLike(assignedRole?.role_key)
     || assignedRole?.permissions?.can_manage_users === true
+  const branchContext = await getBranchContext()
 
   return <div className="space-y-5">
-    <SettingsNavigation canManageUsers={canManageUsers} />
+    <SettingsNavigation canManageUsers={canManageUsers} isSuperadmin={branchContext?.isSuperadmin ?? false} />
     {children}
   </div>
 }

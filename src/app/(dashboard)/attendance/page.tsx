@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { isManagerLike } from '@/lib/permissions'
 import {
   Clock, MapPin, Camera, Upload, AlertCircle, CheckCircle2,
   UserCheck, LogOut, Calendar, RefreshCw, Eye, EyeOff
@@ -72,11 +73,15 @@ export default function AttendancePage() {
         // Check profile role
         const { data: profile } = await supabase
           .from('profiles')
-          .select('role')
+          .select('role, role_id')
           .eq('id', user.id)
-          .single() as { data: { role: string } | null }
+          .single() as { data: { role: string; role_id: string | null } | null }
+
+        const { data: assignedRole } = profile?.role_id
+          ? await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+          : { data: null }
         
-        if (profile && ['admin', 'sales_manager'].includes(profile.role)) {
+        if (profile && isManagerLike(assignedRole?.role_key || profile.role)) {
           setIsAdminOrManager(true)
         }
 

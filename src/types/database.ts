@@ -9,6 +9,59 @@ export type Json =
 export interface Database {
   public: {
     Tables: {
+      branches: {
+        Row: {
+          id: string
+          organization_id: string
+          name: string
+          address: string | null
+          phone: string | null
+          map_url: string | null
+          business_days: string[]
+          business_hours: Json | null
+          break_hours: Json | null
+          meta_page_names: string[]
+          is_default: boolean
+          is_active: boolean
+          assignment_mode: 'round_robin' | 'least_busy'
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          name: string
+          address?: string | null
+          phone?: string | null
+          map_url?: string | null
+          business_days?: string[]
+          business_hours?: Json | null
+          break_hours?: Json | null
+          meta_page_names?: string[]
+          is_default?: boolean
+          is_active?: boolean
+          assignment_mode?: 'round_robin' | 'least_busy'
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          name?: string
+          address?: string | null
+          phone?: string | null
+          map_url?: string | null
+          business_days?: string[]
+          business_hours?: Json | null
+          break_hours?: Json | null
+          meta_page_names?: string[]
+          is_default?: boolean
+          is_active?: boolean
+          assignment_mode?: 'round_robin' | 'least_busy'
+          created_at?: string
+          updated_at?: string
+        }
+      }
       organizations: {
         Row: {
           id: string
@@ -50,6 +103,7 @@ export interface Database {
           created_at: string
           updated_at: string
           organization_id: string
+          branch_id: string | null
           full_name: string
           email: string
           phone: string | null
@@ -66,6 +120,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id: string
+          branch_id?: string | null
           full_name: string
           email: string
           phone?: string | null
@@ -82,6 +137,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id?: string
+          branch_id?: string | null
           full_name?: string
           email?: string
           phone?: string | null
@@ -106,6 +162,7 @@ export interface Database {
           updated_at: string
           last_activity_at: string | null
           organization_id: string
+          branch_id: string | null
           full_name: string
           phone: string | null
           email: string | null
@@ -138,6 +195,7 @@ export interface Database {
           updated_at?: string
           last_activity_at?: string | null
           organization_id: string
+          branch_id?: string | null
           full_name: string
           phone?: string | null
           email?: string | null
@@ -170,6 +228,7 @@ export interface Database {
           updated_at?: string
           last_activity_at?: string | null
           organization_id?: string
+          branch_id?: string | null
           full_name?: string
           phone?: string | null
           email?: string | null
@@ -203,6 +262,7 @@ export interface Database {
           created_at: string
           updated_at: string
           organization_id: string
+          branch_id: string | null
           title: string
           location: string
           address: string | null
@@ -224,6 +284,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id: string
+          branch_id?: string | null
           title: string
           location: string
           address?: string | null
@@ -245,6 +306,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id?: string
+          branch_id?: string | null
           title?: string
           location?: string
           address?: string | null
@@ -332,6 +394,7 @@ export interface Database {
           created_at: string
           updated_at: string
           organization_id: string
+          branch_id: string | null
           lead_id: string
           agent_id: string | null
           direction: string
@@ -363,6 +426,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id: string
+          branch_id?: string | null
           lead_id: string
           agent_id?: string | null
           direction?: string
@@ -394,6 +458,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id?: string
+          branch_id?: string | null
           lead_id?: string
           agent_id?: string | null
           direction?: string
@@ -529,6 +594,7 @@ export interface Database {
           created_at: string
           updated_at: string
           organization_id: string
+          branch_id: string | null
           lead_id: string
           assigned_to: string | null
           due_at: string
@@ -553,6 +619,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id: string
+          branch_id?: string | null
           lead_id: string
           assigned_to?: string | null
           due_at: string
@@ -577,6 +644,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
           organization_id?: string
+          branch_id?: string | null
           lead_id?: string
           assigned_to?: string | null
           due_at?: string

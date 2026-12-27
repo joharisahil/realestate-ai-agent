@@ -4,6 +4,9 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { cookies } from 'next/headers'
+import { ACTIVE_BRANCH_COOKIE, LEGACY_ACTIVE_BRANCH_COOKIE } from '@/modules/branches/context'
+import { isSuperadmin } from '@/lib/permissions'
 import { slugify } from '@/lib/utils'
 import {
   signUpSchema,
@@ -19,7 +22,6 @@ import type { ActionResult } from '@/types'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SIGN UP
-// Creates: auth user → organization → profile (admin role)
 // ─────────────────────────────────────────────────────────────────────────────
 export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
   const parsed = signUpSchema.safeParse(input)
@@ -34,7 +36,6 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
   const { email, password, full_name, organization_name, phone } = parsed.data
   const adminClient = createAdminClient()
 
-  // Create auth user
   const { data: authData, error: authError } = await adminClient.auth.admin.createUser({
     email,
     password,
@@ -52,7 +53,6 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
   const userId = authData.user.id
 
   try {
-    // Create organization — use type assertion since tables may not be introspected yet
     const slug = `${slugify(organization_name)}-${userId.slice(0, 8)}`
     const { data: org, error: orgError } = await adminClient
       .from('organizations')
@@ -65,7 +65,6 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
       return { success: false, error: 'Failed to create organization. Please try again.' }
     }
 
-    // Create profile
     const { error: profileError } = await adminClient
       .from('profiles')
       .insert({
@@ -85,7 +84,6 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
       return { success: false, error: 'Failed to create profile. Please try again.' }
     }
 
-    // Sign in immediately
     const supabase = await createClient()
     await supabase.auth.signInWithPassword({ email, password })
 
@@ -99,7 +97,7 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
 // ─────────────────────────────────────────────────────────────────────────────
 // SIGN IN
 // ─────────────────────────────────────────────────────────────────────────────
-export async function signInAction(input: SignInInput): Promise<ActionResult<{ role: string | null }>> {
+export async function signInAction(input: SignInInput): Promise<ActionResult<{ role: string | null; hasBranchSelection: boolean }>> {
   const parsed = signInSchema.safeParse(input)
   if (!parsed.success) {
     return {
@@ -122,11 +120,36 @@ export async function signInAction(input: SignInInput): Promise<ActionResult<{ r
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('role')
+    .select('role, role_id')
     .eq('id', data.user.id)
-    .maybeSingle() as { data: { role: string | null } | null }
+    .maybeSingle() as { data: { role: string | null; role_id: string | null } | null }
 
-  return { success: true, data: { role: profile?.role ?? null } }
+  // FIX: superadmin takes precedence over roles.role_key
+  const profileRole = (profile?.role || '').trim().toLowerCase()
+  let role = profile?.role ?? null
+  if (profile?.role_id && profileRole !== 'superadmin') {
+    const { data: roleRecord } = await supabase.from('roles').select('role_key').eq('id', profile.role_id).maybeSingle() as { data: { role_key: string } | null }
+    role = roleRecord?.role_key ?? role
+  }
+
+  const cookieStore = await cookies()
+  const superadmin = isSuperadmin(role)
+
+  // FIX: superadmin always starts at branch selection unless they explicitly pick a branch
+  if (superadmin) {
+    cookieStore.delete(ACTIVE_BRANCH_COOKIE)
+    cookieStore.delete(LEGACY_ACTIVE_BRANCH_COOKIE)
+  }
+
+  return {
+    success: true,
+    data: {
+      role,
+      hasBranchSelection: superadmin
+        ? false
+        : cookieStore.get(ACTIVE_BRANCH_COOKIE)?.value != null || cookieStore.get(LEGACY_ACTIVE_BRANCH_COOKIE)?.value != null,
+    },
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -135,6 +158,9 @@ export async function signInAction(input: SignInInput): Promise<ActionResult<{ r
 export async function signOutAction(): Promise<void> {
   const supabase = await createClient()
   await supabase.auth.signOut()
+  const cookieStore = await cookies()
+  cookieStore.delete(ACTIVE_BRANCH_COOKIE)
+  cookieStore.delete(LEGACY_ACTIVE_BRANCH_COOKIE)
   revalidatePath('/', 'layout')
   redirect('/login')
 }
@@ -142,9 +168,7 @@ export async function signOutAction(): Promise<void> {
 // ─────────────────────────────────────────────────────────────────────────────
 // FORGOT PASSWORD
 // ─────────────────────────────────────────────────────────────────────────────
-export async function forgotPasswordAction(
-  input: ForgotPasswordInput
-): Promise<ActionResult> {
+export async function forgotPasswordAction(input: ForgotPasswordInput): Promise<ActionResult> {
   const parsed = forgotPasswordSchema.safeParse(input)
   if (!parsed.success) {
     return { success: false, error: 'Please enter a valid email address.' }
@@ -169,9 +193,7 @@ export async function forgotPasswordAction(
 // ─────────────────────────────────────────────────────────────────────────────
 // RESET PASSWORD
 // ─────────────────────────────────────────────────────────────────────────────
-export async function resetPasswordAction(
-  input: ResetPasswordInput
-): Promise<ActionResult> {
+export async function resetPasswordAction(input: ResetPasswordInput): Promise<ActionResult> {
   const parsed = resetPasswordSchema.safeParse(input)
   if (!parsed.success) {
     return {

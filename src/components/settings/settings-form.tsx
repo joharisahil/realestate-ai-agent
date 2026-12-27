@@ -10,6 +10,7 @@ import {
   updateOrgSettingsAction,
   toggleAgentAvailabilityAction
 } from '@/modules/dashboard/actions'
+import { isManagerLike } from '@/lib/permissions'
 
 interface SettingsFormProps {
   initialMode: 'round_robin' | 'least_busy'
@@ -36,7 +37,7 @@ export default function SettingsForm({
   const [mode, setMode] = useState<'round_robin' | 'least_busy'>(initialMode)
   const [fallbackAgent, setFallbackAgent] = useState(fallbackAgentId || '')
 
-  const isAdmin = userRole === 'admin' || userRole === 'sales_manager'
+  const isAdmin = isManagerLike(userRole)
 
   const handleAvailabilityToggle = async () => {
     setAvailLoading(true)

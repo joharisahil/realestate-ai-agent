@@ -16,8 +16,8 @@ async function getReceptionActionContext() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'You must be signed in to update visitor status.' as const }
-  const { data: profile } = await supabase.from('profiles').select('id, organization_id, role_id').eq('id', user.id).maybeSingle() as {
-    data: { id: string; organization_id: string; role_id: string | null } | null
+  const { data: profile } = await supabase.from('profiles').select('id, organization_id, role_id, branch_id').eq('id', user.id).maybeSingle() as {
+    data: { id: string; organization_id: string; role_id: string | null; branch_id: string | null } | null
   }
   if (!profile) return { error: 'Your user profile could not be found.' as const }
   const { data: role } = profile.role_id
@@ -121,23 +121,27 @@ export async function createWalkInLead(
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: 'You must be signed in to add a walk-in lead.' }
 
-  const { data: profile } = await supabase.from('profiles').select('id, organization_id, role_id').eq('id', user.id).single()
+  const { data: profile } = await supabase.from('profiles').select('id, organization_id, role_id, branch_id').eq('id', user.id).single() as {
+    data: { id: string; organization_id: string; role_id: string | null; branch_id: string | null } | null
+  }
   if (!profile) return { success: false, error: 'Your user profile could not be found.' }
-  const { data: role } = await supabase.from('roles').select('permissions').eq('id', profile.role_id).single() as { data: { permissions: Record<string, boolean> } | null }
+  const { data: role } = profile.role_id
+    ? await supabase.from('roles').select('permissions').eq('id', profile.role_id).single() as { data: { permissions: Record<string, boolean> } | null }
+    : { data: null }
   if (!role?.permissions?.can_view_reception) return { success: false, error: 'You do not have permission to create reception leads.' }
 
   const data = parsed.data
   const { data: existingLead, error: duplicateLookupError } = await supabase.from('leads')
-    .select('id, full_name, assigned_to, interested_in, budget_min, budget_max, location_preference')
+    .select('id, full_name, assigned_to, interested_in, budget_min, budget_max, location_preference, branch_id')
     .eq('organization_id', profile.organization_id)
     .eq('phone', data.phone)
     .order('created_at', { ascending: true })
     .limit(1)
-    .maybeSingle() as { data: { id: string; full_name: string; assigned_to: string | null; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null } | null; error: { message: string } | null }
+    .maybeSingle() as { data: { id: string; full_name: string; assigned_to: string | null; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; branch_id: string | null } | null; error: { message: string } | null }
   if (duplicateLookupError) return { success: false, error: 'Could not check for an existing lead. Please try again.' }
 
   if (existingLead) {
-    const assignedTo = existingLead.assigned_to || await LeadAssignmentService.selectAgent(profile.organization_id)
+    const assignedTo = existingLead.assigned_to || await LeadAssignmentService.selectAgent(profile.organization_id, existingLead.branch_id || profile.branch_id)
     const previousRequirements = {
       interested_in: existingLead.interested_in,
       budget_min: existingLead.budget_min,
@@ -196,9 +200,10 @@ export async function createWalkInLead(
     return { success: true, data: { id: existingLead.id }, message }
   }
 
-  const assignedTo = await LeadAssignmentService.selectAgent(profile.organization_id)
+  const assignedTo = await LeadAssignmentService.selectAgent(profile.organization_id, profile.branch_id)
   const { data: lead, error } = await supabase.from('leads').insert({
     organization_id: profile.organization_id,
+    branch_id: profile.branch_id,
     full_name: data.full_name,
     phone: data.phone,
     email: data.email || null,

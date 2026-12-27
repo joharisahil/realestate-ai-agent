@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getRoutingSettingsDataAction } from '@/modules/routing/actions'
 import RoutingManager from '@/components/settings/routing-manager'
+import { isAdminLike } from '@/lib/permissions'
 
 export default async function RoutingSettingsPage() {
   const supabase = await createClient()
@@ -20,8 +21,8 @@ export default async function RoutingSettingsPage() {
       }
     role = data
   }
-  const canManageUsers = profile?.role === 'admin'
-    || role?.role_key === 'admin'
+  const canManageUsers = isAdminLike(profile?.role)
+    || isAdminLike(role?.role_key)
     || role?.permissions?.can_manage_users === true
   if (!canManageUsers) redirect('/settings')
 

@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   if (!profile) return { title: 'Property Detail' }
 
   const property = await getPropertyById(id, profile.organization_id)
-  
+
   return {
     title: property ? `${property.title} | Property Detail` : 'Property Detail',
     description: property?.description || 'View detailed property catalogued specs.',
@@ -48,12 +48,10 @@ export default async function PropertyDetailPage({ params }: PageProps) {
 
   const property = await getPropertyById(id, profile.organization_id)
 
-  if (!property) {
-    notFound()
-  }
+  if (!property) notFound()
 
   return (
-    <div className="py-6">
+    <div className="w-full py-6">
       <PropertyDetailsClient property={property} />
     </div>
   )

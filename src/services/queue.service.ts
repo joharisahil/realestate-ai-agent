@@ -15,6 +15,7 @@ export interface BusinessBreak {
 
 export interface OrganizationCallSettings {
   business_hours: BusinessHoursSettings
+  business_days?: string[]
   breaks: BusinessBreak[]
   after_hours_action: string
   [key: string]: unknown
@@ -99,16 +100,43 @@ function validateSettings(settings?: Partial<OrganizationCallSettings> | null): 
     ...settings,
     business_hours: { start, end, timezone },
     breaks: breaks.filter((item) => validTime(item.start) && validTime(item.end) && minuteOfDay(item.start) < minuteOfDay(item.end)),
+    business_days: Array.isArray(settings?.business_days) ? settings.business_days.filter((day): day is string => typeof day === 'string') : undefined,
     after_hours_action: settings?.after_hours_action || 'text_and_queue',
   }
 }
 
-export async function getOrganizationCallSettings(organizationId: string): Promise<OrganizationCallSettings> {
+export async function getOrganizationCallSettings(organizationId: string, branchId?: string | null): Promise<OrganizationCallSettings> {
   const admin = createAdminClient()
   const { data } = await admin.from('organizations').select('settings').eq('id', organizationId).maybeSingle() as {
     data: { settings: OrganizationCallSettings | null } | null
   }
-  return validateSettings(data?.settings)
+  const organizationSettings = data?.settings || DEFAULT_CALL_SETTINGS
+  if (!branchId) return validateSettings(organizationSettings)
+  const { data: branch } = await admin.from('branches').select('business_days, business_hours, break_hours')
+    .eq('id', branchId).eq('organization_id', organizationId).maybeSingle() as {
+      data: { business_days: string[] | null; business_hours: Record<string, unknown> | null; break_hours: Record<string, unknown> | null } | null
+    }
+  if (!branch) return validateSettings(organizationSettings)
+  const branchHours = branch.business_hours || {}
+  const branchBreak = branch.break_hours
+  return validateSettings({
+    ...organizationSettings,
+    business_days: branch.business_days?.length ? branch.business_days : organizationSettings.business_days,
+    business_hours: {
+      ...organizationSettings.business_hours,
+      ...(typeof branchHours.start === 'string' ? { start: branchHours.start } : {}),
+      ...(typeof branchHours.end === 'string' ? { end: branchHours.end } : {}),
+    },
+    breaks: branchBreak && typeof branchBreak.start === 'string' && typeof branchBreak.end === 'string'
+      ? [{ start: branchBreak.start, end: branchBreak.end, label: 'Branch break' }]
+      : organizationSettings.breaks,
+  })
+}
+
+function isBusinessDay(date: Pick<ZonedParts, 'year' | 'month' | 'day'>, settings: OrganizationCallSettings): boolean {
+  if (!settings.business_days?.length) return true
+  const dayName = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' }).format(new Date(Date.UTC(date.year, date.month - 1, date.day, 12)))
+  return settings.business_days.some((day) => day.toLowerCase() === dayName.toLowerCase())
 }
 
 export function isWithinBusinessHours(date: Date, inputSettings?: Partial<OrganizationCallSettings> | null): boolean {
@@ -121,17 +149,14 @@ export function isWithinBusinessHours(date: Date, inputSettings?: Partial<Organi
     startMinute: minuteOfDay(hours.start),
     endMinute: minuteOfDay(hours.end),
   })
+  if (!isBusinessDay(local, settings)) return false
   if (hours.start === '00:00' && hours.end === '23:59') return true
   if (nowMinute < minuteOfDay(hours.start) || nowMinute >= minuteOfDay(hours.end)) return false
   return !breaks.some((item) => nowMinute >= minuteOfDay(item.start) && nowMinute < minuteOfDay(item.end))
 }
 
 export function isOutsideBusinessHours(date: Date, inputSettings?: Partial<OrganizationCallSettings> | null): boolean {
-  const settings = validateSettings(inputSettings)
-  if (settings.business_hours.start === '00:00' && settings.business_hours.end === '23:59') return false
-  const local = getZonedParts(date, settings.business_hours.timezone)
-  const nowMinute = local.hour * 60 + local.minute
-  return nowMinute < minuteOfDay(settings.business_hours.start) || nowMinute >= minuteOfDay(settings.business_hours.end)
+  return !isWithinBusinessHours(date, inputSettings)
 }
 
 export function getNextCallWindow(now: Date, inputSettings?: Partial<OrganizationCallSettings> | null): { scheduledAt: Date; delayed: boolean } {
@@ -143,6 +168,7 @@ export function getNextCallWindow(now: Date, inputSettings?: Partial<Organizatio
 
   for (let dayOffset = 0; dayOffset < 8; dayOffset++) {
     const day = datePlusDays(local, dayOffset)
+    if (!isBusinessDay(day, settings)) continue
     if (dayOffset > 0) return { scheduledAt: localTimeToUtc(day, hours.start, hours.timezone), delayed: true }
     if (currentMinute < minuteOfDay(hours.start)) {
       return { scheduledAt: localTimeToUtc(day, hours.start, hours.timezone), delayed: true }
@@ -173,7 +199,8 @@ export async function enqueueLead(
   options: EnqueueCallOptions = {}
 ) {
   const admin = createAdminClient()
-  const settings = await getOrganizationCallSettings(organizationId)
+  const { data: leadBranch } = await admin.from('leads').select('branch_id').eq('id', leadId).eq('organization_id', organizationId).maybeSingle() as { data: { branch_id: string | null } | null }
+  const settings = await getOrganizationCallSettings(organizationId, leadBranch?.branch_id)
   const now = new Date()
   const nextCallWindow = getNextCallWindow(now, settings)
   const requestedSchedule = options.scheduledAt
@@ -278,7 +305,10 @@ export async function dequeueNext(organizationId: string) {
       .eq('organization_id', organizationId).eq('status', 'pending')
       .lte('scheduled_at', now)
       .order('priority', { ascending: false })
-      .order('created_at', { ascending: true }).limit(1).maybeSingle()
+      .order('created_at', { ascending: true }).limit(1).maybeSingle() as {
+        data: { id: string; organization_id: string; lead_id: string; status: string; scheduled_at: string; priority: number; attempts: number; created_at: string } | null
+        error: { message: string; code?: string } | null
+      }
     if (error) {
       console.error('[call_queue.dequeueNext] Selection query failed', { attempt: attempt + 1, error })
       throw error
@@ -308,7 +338,10 @@ export async function dequeueNext(organizationId: string) {
     })
     const { data: claimed, error: claimError } = await admin.from('call_queue')
       .update({ status: 'processing', attempts: next.attempts + 1 } as never)
-      .eq('id', next.id).eq('status', 'pending').select('*').maybeSingle()
+      .eq('id', next.id).eq('status', 'pending').select('*').maybeSingle() as {
+        data: { id: string; organization_id: string; lead_id: string; status: string; scheduled_at: string; priority: number; attempts: number; created_at: string } | null
+        error: { message: string; code?: string } | null
+      }
     if (claimError) {
       console.error('[call_queue.dequeueNext] Claim update failed', { id: next.id, error: claimError })
       throw claimError

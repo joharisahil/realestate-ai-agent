@@ -5,6 +5,8 @@ import { revalidatePath } from 'next/cache'
 import { createPropertySchema, type CreatePropertyInput } from './schemas'
 import type { ActionResult } from '@/types'
 import { PropertyShareService, type MatchedProspect } from '@/services/property-share.service'
+import { getBranchContext } from '@/modules/branches/context'
+import { isAdminLike } from '@/lib/permissions'
 
 // Helper to get authenticated context
 async function getContext() {
@@ -14,11 +16,12 @@ async function getContext() {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, organization_id, role')
+    .select('id, organization_id, role, branch_id')
     .eq('id', user.id)
-    .single() as { data: { id: string; organization_id: string; role: string } | null }
+    .single() as { data: { id: string; organization_id: string; role: string; branch_id: string | null } | null }
 
-  return profile ? { supabase, user, profile } : null
+  const branchContext = await getBranchContext()
+  return profile ? { supabase, user, profile, branchContext } : null
 }
 
 /**
@@ -34,11 +37,24 @@ export async function createPropertyAction(input: CreatePropertyInput): Promise<
   }
 
   const data = result.data
+  const role = ctx.branchContext?.role ?? ctx.profile.role
+  if (!isAdminLike(role)) return { success: false, error: 'Only branch admins can create properties.' }
+
+  let branchId = ctx.profile.branch_id
+  if (ctx.branchContext?.isSuperadmin) {
+    branchId = data.branch_id ?? ctx.branchContext.branchId
+    if (!branchId) return { success: false, error: 'Select a branch for this property.' }
+    const { data: selectedBranch, error: branchError } = await ctx.supabase.from('branches')
+      .select('id').eq('id', branchId).eq('organization_id', ctx.profile.organization_id).eq('is_active', true).maybeSingle()
+    if (branchError || !selectedBranch) return { success: false, error: 'The selected branch is unavailable.' }
+  }
+  if (!branchId) return { success: false, error: 'Your profile is not assigned to a branch.' }
 
   const { data: newProp, error } = await ctx.supabase
     .from('properties')
     .insert({
       organization_id: ctx.profile.organization_id,
+      branch_id: branchId,
       title: data.title,
       description: data.description || null,
       location: data.location,

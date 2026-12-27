@@ -19,7 +19,7 @@ const NAV_ITEMS = [
   { href: '/settings', label: 'Settings', icon: Settings },
 ]
 
-interface SidebarProps { open?: boolean; onClose?: () => void; role?: string | null }
+interface SidebarProps { open?: boolean; onClose?: () => void; role?: string | null; isSuperadmin?: boolean }
 
 export default function Sidebar({ open = false, onClose = () => {}, role }: SidebarProps) {
   const pathname = usePathname()

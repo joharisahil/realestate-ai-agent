@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getOrganizationRolesAction } from '@/modules/roles/actions'
 import RolesManager from '@/components/settings/roles-manager'
+import { isAdminLike } from '@/lib/permissions'
 
 export default async function RolesPage() {
   const supabase = await createClient()
@@ -22,7 +23,7 @@ export default async function RolesPage() {
     permissionLookupFailed = true
   }
   const isOwner = user.email === 'sonu.owner@estateflow.in'
-  if (!isOwner && !permissionLookupFailed && role?.role_key !== 'admin' && !role?.permissions?.can_manage_users) redirect('/settings')
+  if (!isOwner && !permissionLookupFailed && !isAdminLike(role?.role_key) && !role?.permissions?.can_manage_users) redirect('/settings')
   const result = await getOrganizationRolesAction()
   return <div className="space-y-5"><header><h1 className="text-2xl font-semibold text-slate-900">Roles &amp; Permissions</h1><p className="mt-1 text-sm text-slate-500">Create organization roles and configure their access permissions.</p></header>{result.success ? <RolesManager roles={result.data} /> : <p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{result.error}</p>}</div>
 }

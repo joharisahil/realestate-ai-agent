@@ -21,7 +21,7 @@ export class LeadAssignmentService {
    * Automatically select and assign an agent to a new lead.
    * Updates last_assigned_at for the assigned agent to keep sequential tracking correct.
    */
-  static async selectAgent(organizationId: string): Promise<string | null> {
+  static async selectAgent(organizationId: string, branchId?: string | null): Promise<string | null> {
     const admin = createAdminClient()
 
     // 1. Fetch organization settings
@@ -32,19 +32,24 @@ export class LeadAssignmentService {
       .single() as { data: { settings: OrgSettings | null } | null }
 
     const settings = org?.settings || {}
-    const mode = settings.lead_assignment_mode || 'round_robin'
+    const { data: branch } = branchId
+      ? await admin.from('branches').select('assignment_mode').eq('id', branchId).eq('organization_id', organizationId).maybeSingle() as { data: { assignment_mode: AssignmentMode } | null }
+      : { data: null }
+    const mode = branch?.assignment_mode || settings.lead_assignment_mode || 'round_robin'
     const fallbackAgentId = settings.lead_assignment_fallback_agent
 
     console.log(`🤖 Lead Assignment triggered. Org: ${organizationId}, Mode: ${mode}`)
 
     // 2. Fetch all active and available sales agents in organization
-    const { data: agents } = await admin
+    let agentQuery = admin
       .from('profiles')
       .select('id, full_name, role, last_assigned_at')
       .eq('organization_id', organizationId)
       .eq('is_available', true)
       .eq('is_active', true)
-      .in('role', ['sales_agent', 'sales_manager', 'admin']) as {
+      .in('role', ['sales_agent', 'sales_manager', 'admin'])
+    if (branchId) agentQuery = agentQuery.eq('branch_id', branchId)
+    const { data: agents } = await agentQuery as {
         data: Array<{
           id: string
           full_name: string
@@ -59,12 +64,14 @@ export class LeadAssignmentService {
       if (mode === 'least_busy') {
         // ─── LEAST BUSY ALGORITHM ──────────────────────────────────────────
         // Count active leads (not converted/lost/junk) assigned to each agent
-        const { data: activeLeads } = await admin
+        let activeLeadsQuery = admin
           .from('leads')
           .select('assigned_to')
           .eq('organization_id', organizationId)
           .not('status', 'in', '("converted","lost","junk")')
-          .not('assigned_to', 'is', null) as { data: Array<{ assigned_to: string }> | null }
+          .not('assigned_to', 'is', null)
+        if (branchId) activeLeadsQuery = activeLeadsQuery.eq('branch_id', branchId)
+        const { data: activeLeads } = await activeLeadsQuery as { data: Array<{ assigned_to: string }> | null }
 
         const leadCounts: Record<string, number> = {}
         agents.forEach((a) => {
@@ -113,12 +120,13 @@ export class LeadAssignmentService {
       
       // Fallback A: Check if a dedicated fallback agent is configured
       if (fallbackAgentId) {
-        const { data: configuredFallback } = await admin
+        let fallbackQuery = admin
           .from('profiles')
           .select('id')
           .eq('id', fallbackAgentId)
           .eq('is_active', true)
-          .maybeSingle() as { data: { id: string } | null }
+        if (branchId) fallbackQuery = fallbackQuery.eq('branch_id', branchId)
+        const { data: configuredFallback } = await fallbackQuery.maybeSingle() as { data: { id: string } | null }
         
         if (configuredFallback) {
           assignedAgentId = configuredFallback.id
@@ -128,7 +136,7 @@ export class LeadAssignmentService {
 
       // Fallback B: Assign to the first active admin or sales manager in the organization
       if (!assignedAgentId) {
-        const { data: adminUser } = await admin
+        let adminUserQuery = admin
           .from('profiles')
           .select('id, full_name')
           .eq('organization_id', organizationId)
@@ -136,7 +144,8 @@ export class LeadAssignmentService {
           .in('role', ['admin', 'sales_manager'])
           .order('created_at', { ascending: true })
           .limit(1)
-          .maybeSingle() as { data: { id: string; full_name: string } | null }
+        if (branchId) adminUserQuery = adminUserQuery.eq('branch_id', branchId)
+        const { data: adminUser } = await adminUserQuery.maybeSingle() as { data: { id: string; full_name: string } | null }
 
         if (adminUser) {
           assignedAgentId = adminUser.id
@@ -146,13 +155,14 @@ export class LeadAssignmentService {
 
       // Fallback C: Assign to any active profile in the organization
       if (!assignedAgentId) {
-        const { data: anyUser } = await admin
+        let anyUserQuery = admin
           .from('profiles')
           .select('id, full_name')
           .eq('organization_id', organizationId)
           .eq('is_active', true)
           .limit(1)
-          .maybeSingle() as { data: { id: string; full_name: string } | null }
+        if (branchId) anyUserQuery = anyUserQuery.eq('branch_id', branchId)
+        const { data: anyUser } = await anyUserQuery.maybeSingle() as { data: { id: string; full_name: string } | null }
 
         if (anyUser) {
           assignedAgentId = anyUser.id

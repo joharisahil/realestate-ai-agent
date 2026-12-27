@@ -2,6 +2,8 @@ import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import DashboardShell from '@/components/layout/dashboard-shell'
 import type { Profile, Organization } from '@/types'
+import { getBranchContext } from '@/modules/branches/context'
+import { getBranchesForOrg } from '@/modules/branches/queries'
 
 export default async function DashboardLayout({
   children,
@@ -15,9 +17,14 @@ export default async function DashboardLayout({
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('full_name, email, avatar_url, role, organization_id')
+    .select('full_name, email, avatar_url, role, role_id, branch_id, organization_id')
     .eq('id', user.id)
-    .single() as { data: Pick<Profile, 'full_name' | 'email' | 'avatar_url' | 'role' | 'organization_id'> | null }
+    .single() as { data: Pick<Profile, 'full_name' | 'email' | 'avatar_url' | 'role' | 'role_id' | 'branch_id' | 'organization_id'> | null }
+
+  const branchContext = await getBranchContext()
+  const branches = branchContext?.isSuperadmin && profile?.organization_id
+    ? await getBranchesForOrg(profile.organization_id)
+    : []
 
   const { data: org } = profile?.organization_id
     ? await supabase
@@ -34,7 +41,10 @@ export default async function DashboardLayout({
         userEmail={profile?.email ?? user.email ?? ''}
         orgName={org?.name ?? 'Your Organization'}
         avatarUrl={profile?.avatar_url ?? null}
-        userRole={profile?.role ?? ''}
+        userRole={branchContext?.role ?? profile?.role ?? ''}
+        isSuperadmin={branchContext?.isSuperadmin ?? false}
+        branches={branches.map(branch => ({ id: branch.id, name: branch.name, is_default: branch.is_default }))}
+        activeBranchId={branchContext?.branchId ?? null}
         >{children}</DashboardShell>
   )
 }
