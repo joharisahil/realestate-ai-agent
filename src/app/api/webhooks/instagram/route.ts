@@ -186,8 +186,10 @@ export async function POST(request: NextRequest) {
             console.error('Instagram lead was created but its initial lifecycle could not be initialized:', lifecycleError)
           }
 
+          let queuedForCallbackAt: string | null = null
           try {
-            await enqueueLead(newLead.id, false, orgId)
+            const queued = await enqueueLead(newLead.id, false, orgId)
+            if (queued.delayed) queuedForCallbackAt = queued.scheduledAt
           } catch (queueError) {
             console.error('Instagram lead was saved but could not be queued for an Ainvox call:', queueError)
           }
@@ -199,7 +201,7 @@ export async function POST(request: NextRequest) {
               userId: assignedAgentId,
               type: 'lead_assigned',
               title: 'New Instagram Lead 💬',
-              body: `${leadName} has been auto-assigned to you from Instagram DM.`,
+              body: `${leadName} has been auto-assigned to you from Instagram DM.${queuedForCallbackAt ? ` Queued for callback at ${new Date(queuedForCallbackAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.` : ''}`,
               data: { lead_id: newLead.id },
             }).catch((err) => console.error('Failed to dispatch Instagram lead assignment notification:', err))
           }

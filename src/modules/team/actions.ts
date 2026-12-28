@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { ActionResult, Profile } from '@/types'
 import { isManagerLike, isAdminLike } from '@/lib/permissions'
+import { getBranchContext } from '@/modules/branches/context'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPER: Normalize role key for profiles.role
@@ -17,33 +18,76 @@ function normalizeProfileRole(roleKey: string): string {
     .replace(/[\s-]+/g, '_')
 }
 
+function normalizePhone(phone?: string | null): string {
+  return typeof phone === 'string' ? phone.replace(/\D/g, '') : ''
+}
+
+function normalizeEmail(email?: string | null): string {
+  return typeof email === 'string' ? email.trim().toLowerCase() : ''
+}
+
+async function hasDuplicateOrganizationEmail(
+  admin: ReturnType<typeof createAdminClient>,
+  organizationId: string,
+  email: string | null | undefined,
+  excludeUserId?: string,
+): Promise<boolean> {
+  const normalized = normalizeEmail(email)
+  if (!normalized) return false
+  const { data, error } = await admin.from('profiles').select('id, email')
+    .eq('organization_id', organizationId).ilike('email', normalized) as {
+      data: Array<{ id: string; email: string | null }> | null
+      error: { message: string } | null
+    }
+  if (error) throw error
+  return (data || []).some((profile) => profile.id !== excludeUserId && normalizeEmail(profile.email) === normalized)
+}
+
+async function hasDuplicateOrganizationPhone(
+  admin: ReturnType<typeof createAdminClient>,
+  organizationId: string,
+  phone: string | null | undefined,
+  excludeUserId?: string,
+): Promise<boolean> {
+  const normalized = normalizePhone(phone)
+  if (!normalized) return false
+  const { data, error } = await admin.from('profiles').select('id, phone')
+    .eq('organization_id', organizationId).not('phone', 'is', null) as {
+      data: Array<{ id: string; phone: string | null }> | null
+      error: { message: string } | null
+    }
+  if (error) throw error
+  return (data || []).some((profile) => profile.id !== excludeUserId && normalizePhone(profile.phone) === normalized)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // FETCH ALL MEMBERS
 // ─────────────────────────────────────────────────────────────────────────────
 export interface TeamMember extends Profile {
   assigned_role_key: string | null
   assigned_role_name: string | null
+  branch_id: string | null
+  branch_name: string | null
 }
 
 export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>> {
   try {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return { success: false, error: 'Not authenticated' }
-
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('organization_id')
-      .eq('id', user.id)
-      .single() as { data: { organization_id: string } | null }
-
-    if (!profile) return { success: false, error: 'User profile not found' }
-
-    const { data: members, error } = await supabase
+    const context = await getBranchContext()
+    if (!context) return { success: false, error: 'Not authenticated' }
+    const supabase = context.supabase
+    let memberQuery = supabase
       .from('profiles')
       .select('*')
-      .eq('organization_id', profile.organization_id)
-      .order('full_name', { ascending: true }) as { data: Profile[] | null; error: any }
+      .eq('organization_id', context.organizationId)
+    if (context.branchId) {
+      memberQuery = memberQuery.eq('branch_id', context.branchId)
+    } else if (!context.isSuperadmin) {
+      memberQuery = memberQuery.eq('branch_id', '00000000-0000-0000-0000-000000000000')
+    }
+    const { data: members, error } = await memberQuery.order('full_name', { ascending: true }) as {
+      data: Array<Profile & { branch_id: string | null }> | null
+      error: { message?: string } | null
+    }
 
     if (error) {
       console.error('Error fetching org members:', error)
@@ -55,6 +99,13 @@ export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>>
       ? await supabase.from('roles').select('id, role_key, name').in('id', roleIds) as { data: Array<{ id: string; role_key: string; name: string }> | null }
       : { data: [] as Array<{ id: string; role_key: string; name: string }> }
     const roleById = new Map((roles || []).map((role) => [role.id, role]))
+    const branchIds = Array.from(new Set((members || []).map((member) => member.branch_id).filter((id): id is string => Boolean(id))))
+    const admin = createAdminClient()
+    const { data: branches, error: branchError } = branchIds.length
+      ? await admin.from('branches').select('id, name').eq('organization_id', context.organizationId).in('id', branchIds) as { data: Array<{ id: string; name: string }> | null; error: { message?: string } | null }
+      : { data: [] as Array<{ id: string; name: string }>, error: null }
+    if (branchError) console.error('Error fetching team branch labels:', branchError)
+    const branchById = new Map((branches || []).map((branch) => [branch.id, branch.name]))
 
     return {
       success: true,
@@ -62,6 +113,7 @@ export async function getOrgMembersAction(): Promise<ActionResult<TeamMember[]>>
         ...member,
         assigned_role_key: member.role_id ? roleById.get(member.role_id)?.role_key || null : null,
         assigned_role_name: member.role_id ? roleById.get(member.role_id)?.name || null : null,
+        branch_name: member.branch_id ? branchById.get(member.branch_id) || null : null,
       }))
     }
   } catch (err: any) {
@@ -180,10 +232,11 @@ export async function addTeamMemberAction(input: {
   email: string
   phone: string
   role_id?: string
-  branch_id?: string | null
+  branch_id: string | null
   role?: 'admin' | 'superadmin' | 'sales_manager' | 'sales_agent' | 'field_executive' | 'social_media_manager' | 'receptionist'
 }): Promise<ActionResult> {
   try {
+    if (typeof input.phone !== 'string') return { success: false, error: 'Enter a valid phone number.' }
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
@@ -212,21 +265,30 @@ export async function addTeamMemberAction(input: {
     if (targetIsSuperadmin && !creatorIsSuperadmin) return { success: false, error: 'Only a superadmin can create another superadmin.' }
     let targetBranchId: string | null = null
     if (!targetIsSuperadmin) {
-      targetBranchId = creatorIsSuperadmin ? input.branch_id || null : currentUserProfile.branch_id
-      if (!targetBranchId && creatorIsSuperadmin) {
-        const { data: defaultBranch } = await adminClient.from('branches').select('id')
-          .eq('organization_id', currentUserProfile.organization_id).eq('is_default', true).eq('is_active', true).maybeSingle() as { data: { id: string } | null }
-        targetBranchId = defaultBranch?.id || null
+      if (typeof input.branch_id !== 'string' || !input.branch_id.trim()) {
+        return { success: false, error: 'Please assign a branch.' }
       }
-      if (!targetBranchId) return { success: false, error: 'Select an active branch for this user.' }
+      targetBranchId = creatorIsSuperadmin
+        ? input.branch_id
+        : currentUserProfile.branch_id
+      if (!targetBranchId) return { success: false, error: 'Please assign a branch.' }
       const { data: targetBranch } = await adminClient.from('branches').select('id').eq('id', targetBranchId)
         .eq('organization_id', currentUserProfile.organization_id).eq('is_active', true).maybeSingle()
       if (!targetBranch) return { success: false, error: 'Select an active branch in your organization.' }
     }
 
+    if (await hasDuplicateOrganizationPhone(adminClient, currentUserProfile.organization_id, input.phone)) {
+      return { success: false, error: 'This phone number is already registered to another user in your organization.' }
+    }
+    const normalizedEmail = normalizeEmail(input.email)
+    if (!normalizedEmail) return { success: false, error: 'Enter a valid email address.' }
+    if (await hasDuplicateOrganizationEmail(adminClient, currentUserProfile.organization_id, normalizedEmail)) {
+      return { success: false, error: 'This email is already registered to another user in your organization.' }
+    }
+
     const tempPassword = 'EstateFlowTempPassword123!'
     const { data: authData, error: authError } = await adminClient.auth.admin.createUser({
-      email: input.email,
+      email: normalizedEmail,
       password: tempPassword,
       email_confirm: true,
       user_metadata: { full_name: input.full_name }
@@ -255,7 +317,7 @@ export async function addTeamMemberAction(input: {
         id: newUserId,
         organization_id: currentUserProfile.organization_id,
         full_name: input.full_name,
-        email: input.email,
+        email: normalizedEmail,
         phone: input.phone || null,
         role_id: assignedRole.id,
         role: normalizeProfileRole(assignedRole.role_key),
@@ -311,12 +373,16 @@ async function getUserManagementContext() {
 export async function updateManagedUserAction(
   memberId: string,
   roleId: string,
-  isActive: boolean
+  isActive: boolean,
+  phone?: string | null,
+  email?: string | null,
 ): Promise<ActionResult> {
   try {
     const context = await getUserManagementContext()
     if ('error' in context && context.error) return { success: false, error: context.error }
     if (!memberId || !roleId || typeof isActive !== 'boolean') return { success: false, error: 'Invalid user update.' }
+    if (phone !== undefined && phone !== null && typeof phone !== 'string') return { success: false, error: 'Enter a valid phone number.' }
+    if (email !== undefined && email !== null && typeof email !== 'string') return { success: false, error: 'Enter a valid email address.' }
 
     const { data: role } = await context.admin.from('roles').select('id, role_key')
       .eq('id', roleId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; role_key: string } | null }
@@ -325,10 +391,18 @@ export async function updateManagedUserAction(
       return { success: false, error: 'Only a superadmin can assign the superadmin role.' }
     }
 
-    const { data: target } = await context.admin.from('profiles').select('id, branch_id')
-      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; branch_id: string | null } | null }
+    const { data: target } = await context.admin.from('profiles').select('id, branch_id, email')
+      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; branch_id: string | null; email: string | null } | null }
     if (!target) return { success: false, error: 'User not found in your organization.' }
     if (!context.isSuperadmin && target.branch_id !== context.profile.branch_id) return { success: false, error: 'You can only manage users in your branch.' }
+    if (phone !== undefined && await hasDuplicateOrganizationPhone(context.admin, context.profile.organization_id, phone, memberId)) {
+      return { success: false, error: 'This phone number is already registered to another user in your organization.' }
+    }
+    const normalizedEmail = email === undefined ? undefined : normalizeEmail(email)
+    if (normalizedEmail !== undefined && !normalizedEmail) return { success: false, error: 'Enter a valid email address.' }
+    if (normalizedEmail && await hasDuplicateOrganizationEmail(context.admin, context.profile.organization_id, normalizedEmail, memberId)) {
+      return { success: false, error: 'This email is already registered to another user in your organization.' }
+    }
     let targetBranchId: string | null = role.role_key.toLowerCase() === 'superadmin' ? null : target.branch_id || context.profile.branch_id
     if (!targetBranchId && role.role_key.toLowerCase() !== 'superadmin' && context.isSuperadmin) {
       const { data: defaultBranch } = await context.admin.from('branches').select('id').eq('organization_id', context.profile.organization_id).eq('is_default', true).eq('is_active', true).maybeSingle() as { data: { id: string } | null }
@@ -336,15 +410,37 @@ export async function updateManagedUserAction(
     }
     if (role.role_key.toLowerCase() !== 'superadmin' && !targetBranchId) return { success: false, error: 'Choose an active branch before assigning this role.' }
 
+    const emailChanged = normalizedEmail !== undefined && normalizedEmail !== normalizeEmail(target.email)
+    if (emailChanged) {
+      const { error: authEmailError } = await context.admin.auth.admin.updateUserById(memberId, {
+        email: normalizedEmail,
+        email_confirm: true,
+      })
+      if (authEmailError) {
+        if (authEmailError.message.toLowerCase().includes('already') || authEmailError.message.toLowerCase().includes('exists')) {
+          return { success: false, error: 'A user account with this email is already registered.' }
+        }
+        return { success: false, error: authEmailError.message }
+      }
+    }
+
     const { error } = await context.admin.from('profiles')
       .update({
         role_id: role.id,
         role: normalizeProfileRole(role.role_key),
         branch_id: targetBranchId,
         is_active: isActive,
+        ...(phone !== undefined ? { phone: phone?.trim() || null } : {}),
+        ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
       } as never)
       .eq('id', memberId).eq('organization_id', context.profile.organization_id)
-    if (error) return { success: false, error: error.message }
+    if (error) {
+      if (emailChanged && target.email) {
+        const { error: rollbackError } = await context.admin.auth.admin.updateUserById(memberId, { email: target.email, email_confirm: true })
+        if (rollbackError) console.error('Failed to roll back Auth email after profile update failure:', rollbackError)
+      }
+      return { success: false, error: error.message }
+    }
 
     revalidatePath('/settings/users')
     revalidatePath('/team')

@@ -1209,8 +1209,10 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
 
   // Queue standard lead calls. Reception's explicit auto-call action remains a direct bypass.
   if (lead.id) {
+    let queuedForCallbackAt: string | null = null
     try {
-      await enqueueLead(lead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+      const queued = await enqueueLead(lead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+      if (queued.delayed) queuedForCallbackAt = queued.scheduledAt
     } catch (queueError) {
       console.error('Lead was created but could not be queued for an Ainvox call:', queueError)
     }
@@ -1222,7 +1224,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
         userId: assignedTo,
         type: 'lead_assigned',
         title: 'New Lead Assigned 👤',
-        body: `${data.full_name} is now assigned to you. Source: ${(data.is_referral ? 'referral' : data.source).toUpperCase()}.`,
+        body: `${data.full_name} is now assigned to you. Source: ${(data.is_referral ? 'referral' : data.source).toUpperCase()}.${queuedForCallbackAt ? ` Queued for callback at ${new Date(queuedForCallbackAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.` : ''}`,
         data: { lead_id: lead.id },
       }).catch((err) => console.error('Failed to dispatch lead assignment notification:', err))
     }

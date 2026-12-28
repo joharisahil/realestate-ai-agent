@@ -275,9 +275,11 @@ export async function POST(request: NextRequest) {
       console.error('Webhook lead was created but its initial lifecycle could not be initialized:', lifecycleError)
     }
 
+    let queuedForCallbackAt: string | null = null
     try {
       const priorityLead = ['high', 'hot'].includes(String(body.priority || '').toLowerCase())
-      await enqueueLead(lead.id, priorityLead, orgId)
+      const queued = await enqueueLead(lead.id, priorityLead, orgId)
+      if (queued.delayed) queuedForCallbackAt = queued.scheduledAt
     } catch (queueError) {
       console.error('Meta lead was saved but could not be queued for an Ainvox call:', queueError)
     }
@@ -289,7 +291,7 @@ export async function POST(request: NextRequest) {
         userId: assignedAgentId,
         type: 'lead_assigned',
         title: 'New Auto-Lead Ingested ⚡',
-        body: `${fullName} is now assigned to you from ${source.toUpperCase()}.`,
+        body: `${fullName} is now assigned to you from ${source.toUpperCase()}.${queuedForCallbackAt ? ` Queued for callback at ${new Date(queuedForCallbackAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.` : ''}`,
         data: { lead_id: lead.id },
       }).catch((err) => console.error('Failed to dispatch webhook lead assignment notification:', err))
     }

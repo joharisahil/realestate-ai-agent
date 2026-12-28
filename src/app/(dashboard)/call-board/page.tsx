@@ -14,7 +14,7 @@ type CallRow = {
 }
 type QueueRow = {
   id: string; organization_id: string; lead_id: string; priority: number; status: string
-  scheduled_at: string; created_at: string; lead: LeadInfo | null
+  scheduled_at: string; created_at: string; lead: LeadInfo | null; assignedAgentName?: string | null
 }
 type SourceFilter = 'all' | 'manual' | 'inbound' | 'instagram' | 'facebook'
 type PriorityFilter = 'all' | 'priority' | 'normal'
@@ -56,6 +56,7 @@ export default function CallBoardPage() {
   const supabase = useMemo(() => createClient(), [])
   const [organizationId, setOrganizationId] = useState<string | null>(null)
   const [currentUserId, setCurrentUserId] = useState<string | null>(null)
+  const [agentScoped, setAgentScoped] = useState(false)
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [calls, setCalls] = useState<CallRow[]>([])
   const [queue, setQueue] = useState<QueueRow[]>([])
@@ -80,7 +81,7 @@ export default function CallBoardPage() {
         return
       }
       const { data: profile, error: profileError } = await (supabase as any).from('profiles')
-        .select('id, organization_id')
+        .select('id, organization_id, role, role_id')
         .eq('id', user.id)
         .maybeSingle()
       if (profileError || !profile?.organization_id) {
@@ -88,13 +89,25 @@ export default function CallBoardPage() {
         return
       }
       const orgId = String(profile.organization_id)
+      let currentRole = String(profile.role || '').trim().toLowerCase().replace(/[ -]+/g, '_')
+      if (profile.role_id && currentRole !== 'superadmin') {
+        const { data: assignedRole } = await (supabase as any).from('roles').select('role_key').eq('id', profile.role_id).maybeSingle()
+        currentRole = String(assignedRole?.role_key || currentRole).trim().toLowerCase().replace(/[ -]+/g, '_')
+      }
+      const isScopedAgent = currentRole === 'sales_agent' || currentRole === 'field_executive'
+      let callsQuery = (supabase as any).from('calls').select('id, organization_id, lead_id, agent_id, status, direction, created_at, answered_at, duration, notes, leads:lead_id ( id, full_name, phone, source, priority, assigned_to ), profiles:agent_id ( id, full_name )')
+        .eq('organization_id', orgId).in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+      let queueQuery = (supabase as any).from('call_queue').select('id, organization_id, lead_id, priority, status, scheduled_at, created_at, leads:lead_id ( id, full_name, phone, source, priority, assigned_to )')
+        .eq('organization_id', orgId).eq('status', 'pending')
+      if (isScopedAgent) {
+        callsQuery = callsQuery.eq('leads.assigned_to', user.id)
+        queueQuery = queueQuery.eq('leads.assigned_to', user.id)
+      }
       const [agentsResult, callsResult, queueResult] = await Promise.all([
         (supabase as any).from('profiles').select('id, full_name, role, is_available, is_active')
           .eq('organization_id', orgId).eq('is_active', true).in('role', CALL_AGENT_ROLES).order('full_name'),
-        (supabase as any).from('calls').select('id, organization_id, lead_id, agent_id, status, direction, created_at, answered_at, duration, notes, leads:lead_id ( id, full_name, phone, source, priority, assigned_to ), profiles:agent_id ( id, full_name )')
-          .eq('organization_id', orgId).in('status', ['initiated', 'ringing', 'answered', 'in-progress']).order('created_at', { ascending: false }),
-        (supabase as any).from('call_queue').select('id, organization_id, lead_id, priority, status, scheduled_at, created_at, leads:lead_id ( id, full_name, phone, source, priority, assigned_to )')
-          .eq('organization_id', orgId).eq('status', 'pending').order('priority', { ascending: false }).order('created_at', { ascending: true }),
+        callsQuery.order('created_at', { ascending: false }),
+        queueQuery.order('priority', { ascending: false }).order('created_at', { ascending: true }),
       ])
       if (cancelled) return
       const firstError = agentsResult.error || callsResult.error || queueResult.error
@@ -117,15 +130,16 @@ export default function CallBoardPage() {
       const queueRows: QueueRow[] = (queueResult.data ?? []).map((row: any) => {
         const lead = relation<LeadInfo>(row.leads)
         if (lead) leadCache.current.set(lead.id, lead)
-        return { ...row, lead }
+        return { ...row, lead, assignedAgentName: lead?.assigned_to ? agentMap.get(lead.assigned_to)?.full_name ?? null : null }
       })
       agentCache.current = agentMap
       setCurrentUserId(user.id)
+      setAgentScoped(isScopedAgent)
       setOrganizationId(orgId)
       setAgents(agentRows)
       setCalls(callRows)
       setQueue(queueRows)
-      setAgentFilter(user.id)
+      setAgentFilter(isScopedAgent ? user.id : '')
       setLoading(false)
     }
     void initialize()
@@ -168,7 +182,7 @@ export default function CallBoardPage() {
           setQueue(rows => rows.filter(item => item.id !== row.id))
           return
         }
-        const item: QueueRow = { ...row, lead }
+        const item: QueueRow = { ...row, lead, assignedAgentName: lead?.assigned_to ? agentCache.current.get(lead.assigned_to)?.full_name ?? null : null }
         setQueue(rows => {
           const updated = rows.some(existing => existing.id === item.id)
             ? rows.map(existing => existing.id === item.id ? { ...existing, ...item, lead: item.lead ?? existing.lead } : existing)
@@ -226,7 +240,8 @@ export default function CallBoardPage() {
   }, [agents, calls])
 
   const visibleCalls = calls.filter(call => {
-    if (agentFilter && call.agent_id !== agentFilter) return false
+    if (agentScoped && call.lead?.assigned_to !== currentUserId) return false
+    if (!agentScoped && agentFilter && call.agent_id !== agentFilter) return false
     if (priorityFilter === 'priority' && !isPriorityCall(call)) return false
     if (priorityFilter === 'normal' && isPriorityCall(call)) return false
     if (sourceFilter !== 'all' && sourceGroup(call.lead?.source, call.direction) !== sourceFilter) return false
@@ -234,6 +249,7 @@ export default function CallBoardPage() {
     return !query || [call.lead?.full_name, call.lead?.phone, call.agent?.full_name].some(value => value?.toLowerCase().includes(query))
   })
   const visibleQueue = queue.filter(item => {
+    if (agentScoped && item.lead?.assigned_to !== currentUserId) return false
     if (agentFilter && item.lead?.assigned_to !== agentFilter) return false
     if (priorityFilter === 'priority' && item.priority !== 1) return false
     if (priorityFilter === 'normal' && item.priority !== 0) return false
@@ -245,7 +261,7 @@ export default function CallBoardPage() {
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-6 pb-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Operations</p><h1 className="mt-1 text-2xl font-bold text-slate-900">Call Board</h1><p className="mt-1 text-sm text-slate-500">Live call activity and pending call queue.</p></div>
+        <div><p className="text-xs font-semibold uppercase tracking-wider text-blue-600">Operations</p><h1 className="mt-1 text-2xl font-bold text-slate-900">Call Board</h1><p className="mt-1 text-sm text-slate-500">Live call activity and pending call queue.</p>{agentScoped && <p className="mt-1 text-xs font-semibold text-blue-700">My Queue: {queue.filter(item => item.lead?.assigned_to === currentUserId).length}</p>}</div>
         <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"><Radio className="h-3.5 w-3.5 animate-pulse" />Live</span>
       </header>
 
@@ -259,7 +275,7 @@ export default function CallBoardPage() {
         <label className="relative min-w-0 flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search lead, phone, or agent" className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label>
         <select aria-label="Filter by source" value={sourceFilter} onChange={event => setSourceFilter(event.target.value as SourceFilter)} className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"><option value="all">All sources</option><option value="manual">Manual</option><option value="inbound">Inbound</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option></select>
         <select aria-label="Filter by priority" value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as PriorityFilter)} className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"><option value="all">All priorities</option><option value="priority">Priority</option><option value="normal">Normal</option></select>
-        <select aria-label="Filter by agent" value={agentFilter} onChange={event => setAgentFilter(event.target.value)} className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"><option value="">All agents</option>{agents.map(agent => <option key={agent.id} value={agent.id}>{agent.full_name}{agent.id === currentUserId ? ' (You)' : ''}</option>)}</select>
+        {!agentScoped && <select aria-label="Filter by agent" value={agentFilter} onChange={event => setAgentFilter(event.target.value)} className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700"><option value="">All agents</option>{agents.map(agent => <option key={agent.id} value={agent.id}>{agent.full_name}{agent.id === currentUserId ? ' (You)' : ''}</option>)}</select>}
       </section>
 
       {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
@@ -270,7 +286,7 @@ export default function CallBoardPage() {
         </section>
         <section className="space-y-3">
           <div className="flex items-center justify-between"><h2 className="text-base font-semibold text-slate-900">Pending Queue</h2><span className="text-xs text-slate-500">{visibleQueue.length} pending</span></div>
-          {visibleQueue.length ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><ul className="divide-y divide-slate-100">{visibleQueue.map(item => <li key={item.id}><Link href={`/leads/${item.lead_id}/pre-call`} className="flex flex-wrap items-center gap-3 px-4 py-3 transition hover:bg-slate-50"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.priority === 1 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>{item.priority === 1 ? 'Priority' : 'Normal'}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-slate-900">{item.lead?.full_name ?? 'Lead'}</span><span className="mt-0.5 block text-xs text-slate-500">{item.lead?.phone ?? 'No phone'} · {sourceGroup(item.lead?.source) || item.lead?.source || 'Unknown source'}</span></span><span className="inline-flex items-center gap-1 text-xs text-slate-500"><Clock3 className="h-3.5 w-3.5" />{new Date(item.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></Link></li>)}</ul></div> : <EmptyState>The pending queue is empty for these filters.</EmptyState>}
+          {visibleQueue.length ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><ul className="divide-y divide-slate-100">{visibleQueue.map(item => <li key={item.id}><Link href={`/leads/${item.lead_id}/pre-call`} className="flex flex-wrap items-center gap-3 px-4 py-3 transition hover:bg-slate-50"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.priority === 1 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>{item.priority === 1 ? 'Priority' : 'Normal'}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-slate-900">{item.lead?.full_name ?? 'Lead'}</span><span className="mt-0.5 block text-xs text-slate-500">{item.lead?.phone ?? 'No phone'} · {sourceGroup(item.lead?.source) || item.lead?.source || 'Unknown source'}{!agentScoped && item.assignedAgentName ? ` · Assigned to ${item.assignedAgentName}` : ''}</span></span><span className="inline-flex items-center gap-1 text-xs text-slate-500"><Clock3 className="h-3.5 w-3.5" />{new Date(item.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></Link></li>)}</ul></div> : <EmptyState>The pending queue is empty for these filters.</EmptyState>}
         </section>
       </>}
     </div>

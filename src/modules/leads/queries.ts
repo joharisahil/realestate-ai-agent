@@ -41,14 +41,22 @@ async function getOrganizationContext() {
   return getBranchContext()
 }
 
+function isAgentScopedRole(role: string | null | undefined) {
+  const normalized = (role || '').trim().toLowerCase().replace(/[ -]+/g, '_')
+  return normalized === 'sales_agent' || normalized === 'field_executive'
+}
+
 export async function getPendingCallQueueCount(): Promise<number> {
   const context = await getOrganizationContext()
   if (!context) return 0
   let leadIds: string[] | null = null
   if (!context.isSuperadmin || context.branchId) {
     if (!context.branchId) return 0
-    const { data: branchLeads, error: leadError } = await context.supabase.from('leads').select('id')
-      .eq('organization_id', context.organizationId).eq('branch_id', context.branchId) as { data: Array<{ id: string }> | null; error: unknown }
+    let branchLeadQuery = context.supabase.from('leads').select('id')
+      .eq('organization_id', context.organizationId)
+    branchLeadQuery = applyBranchScope(branchLeadQuery, context) as typeof branchLeadQuery
+    if (isAgentScopedRole(context.role)) branchLeadQuery = branchLeadQuery.eq('assigned_to', context.userId)
+    const { data: branchLeads, error: leadError } = await branchLeadQuery as { data: Array<{ id: string }> | null; error: unknown }
     if (leadError) return 0
     leadIds = (branchLeads ?? []).map(lead => lead.id)
     if (!leadIds.length) return 0
@@ -79,6 +87,7 @@ export async function getLeadStats(organizationId?: string): Promise<LeadsStats>
       .select('id', { count: 'exact', head: true })
       .eq('organization_id', context.organizationId)
     query = applyBranchScope(query, context) as typeof query
+    if (isAgentScopedRole(context.role)) query = query.eq('assigned_to', context.userId)
     if (filter) query = query.eq(filter.column, filter.value)
     const { count, error } = await query
     if (error) throw error
@@ -131,6 +140,7 @@ export async function getLeadsWithFilters(filters: PaginatedLeadFilters = {}) {
       .select(`id, full_name, phone, email, source, status, priority, interested_in, budget_min, budget_max, location_preference, created_at, last_activity_at, next_follow_up, assigned_to, metadata, profiles:assigned_to ( full_name, avatar_url )`, { count: 'exact' })
       .eq('organization_id', context.organizationId)
     query = applyBranchScope(query, context)
+    if (isAgentScopedRole(context.role)) query = query.eq('assigned_to', context.userId)
 
     if (search) {
       query = query.or(`full_name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%`)
