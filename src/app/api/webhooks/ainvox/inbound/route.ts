@@ -16,6 +16,16 @@ type OrgSettings = {
   ainvox_inbound_number?: string | null
   [key: string]: unknown
 }
+type BranchRouting = { id: string; phone: string | null; is_default: boolean }
+type InboundAgent = {
+  id: string
+  full_name: string
+  phone: string | null
+  routing_priority: number
+  branch_id: string | null
+  is_active: boolean
+  is_available: boolean
+}
 
 function normalizePhone(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -75,6 +85,22 @@ async function handleInbound(request: NextRequest) {
     return NextResponse.json({ action: 'hangup', error: 'Inbound number is not mapped to an organization.' }, { status: 200 })
   }
 
+  const { data: branches, error: branchError } = await admin.from('branches')
+    .select('id, phone, is_default')
+    .eq('organization_id', organization.id)
+    .eq('is_active', true) as { data: BranchRouting[] | null; error: unknown }
+  if (branchError) throw branchError
+  const mappedBranch = dialedNumber
+    ? (branches || []).find((branch) => {
+      const branchNumber = normalizePhone(branch.phone)
+      return branchNumber ? samePhone(branchNumber, dialedNumber) : false
+    }) || null
+    : null
+  const defaultBranch = (branches || []).find((branch) => branch.is_default) || null
+  const newLeadBranch = mappedBranch || defaultBranch
+  if (!newLeadBranch) throw new Error('No active default branch is configured for inbound lead creation.')
+  const usedDefaultBranchFallback = !mappedBranch
+
   const callerDigits = callerPhone.replace(/\D/g, '')
   const { data: existing, error: leadLookupError } = await admin.from('leads')
     .select('id, organization_id, full_name, phone, assigned_to, metadata')
@@ -92,6 +118,7 @@ async function handleInbound(request: NextRequest) {
     const safeName = String(payload.name || payload.fullName || payload.full_name || '').trim().slice(0, 120) || 'Inbound Caller'
     const { data, error } = await admin.from('leads').insert({
       organization_id: organization.id,
+      branch_id: newLeadBranch.id,
       full_name: safeName,
       phone: callerPhone,
       source: 'inbound_call',
@@ -102,13 +129,17 @@ async function handleInbound(request: NextRequest) {
         requires_review: true,
         inbound_call_received_at: new Date().toISOString(),
       },
-    } as never).select('id, organization_id, full_name, phone, assigned_to, metadata').single() as {
+    } as never).select('id, organization_id, branch_id, full_name, phone, assigned_to, metadata').single() as {
       data: typeof existing; error: unknown
     }
     if (error || !data) throw error || new Error('Could not create an inbound caller lead.')
     lead = data
   }
   if (!lead) throw new Error('Inbound caller lead could not be resolved.')
+
+  // Existing customers keep their existing branch. New leads were assigned to
+  // the dialed-number mapping or default branch above.
+  const leadBranchId = existing ? (await admin.from('leads').select('branch_id').eq('id', lead.id).eq('organization_id', organization.id).maybeSingle() as { data: { branch_id: string | null } | null }).data?.branch_id ?? null : newLeadBranch.id
 
   let lifecycleId: string | null = null
   try {
@@ -133,6 +164,19 @@ async function handleInbound(request: NextRequest) {
     body: 'Client called the office.',
   } as never)
   if (inboundActivityError) console.error('[ainvox-inbound] Could not log inbound call activity:', inboundActivityError)
+  if (!existing && usedDefaultBranchFallback) {
+    const { error: fallbackActivityError } = await admin.from('lead_activities').insert({
+      lead_id: lead.id,
+      organization_id: organization.id,
+      lifecycle_id: lifecycleId,
+      performed_by: null,
+      type: 'note',
+      title: 'Inbound lead assigned to default branch',
+      body: `The dialed inbound number ${dialedNumber || '(not provided)'} was not mapped to an active branch. The lead was assigned to the default branch (${newLeadBranch.id}). Please verify the branch mapping.`,
+      metadata: { dialed_number: dialedNumber, branch_id: newLeadBranch.id, reason: 'unmapped_inbound_number' },
+    } as never)
+    if (fallbackActivityError) console.error('[ainvox-inbound] Could not log default branch fallback:', fallbackActivityError)
+  }
 
   // Cancel an open queued item for this caller, including one the dispatcher has
   // claimed but has not yet started dialing. Existing follow-ups remain untouched.
@@ -175,26 +219,57 @@ async function handleInbound(request: NextRequest) {
   }
 
   const busyCallStatuses = ['initiated', 'ringing', 'answered', 'in-progress']
-  const { data: busyCalls, error: busyError } = await admin.from('calls')
-    .select('agent_id').eq('organization_id', organization.id).in('status', busyCallStatuses).not('agent_id', 'is', null) as {
+  const busyAfter = new Date(Date.now() - 30 * 60 * 1000).toISOString()
+  let busyCallQuery = admin.from('calls').select('agent_id')
+    .eq('organization_id', organization.id).in('status', busyCallStatuses)
+    .gt('created_at', busyAfter).not('agent_id', 'is', null)
+  if (leadBranchId) busyCallQuery = busyCallQuery.eq('branch_id', leadBranchId)
+  else busyCallQuery = busyCallQuery.is('branch_id', null)
+  const { data: busyCalls, error: busyError } = await busyCallQuery as {
       data: Array<{ agent_id: string | null }> | null; error: unknown
     }
   if (busyError) throw busyError
   const busyAgentIds = new Set((busyCalls || []).map((call) => call.agent_id).filter((id): id is string => Boolean(id)))
-  const { data: availableAgents, error: agentError } = await admin.from('profiles')
-    .select('id, full_name, phone, routing_priority')
-    .eq('organization_id', organization.id)
-    .eq('is_active', true)
-    .eq('is_available', true)
-    .not('phone', 'is', null)
-    .order('routing_priority', { ascending: true }) as {
-      data: Array<{ id: string; full_name: string; phone: string | null; routing_priority: number }> | null
-      error: unknown
+  let agent: InboundAgent | null = null
+  let shouldSearchBranchFallback = !leadBranchId
+
+  const { data: lastCall, error: lastCallError } = await admin.from('calls')
+    .select('agent_id').eq('organization_id', organization.id).eq('lead_id', lead.id)
+    .not('agent_id', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle() as {
+      data: { agent_id: string | null } | null; error: unknown
     }
-  if (agentError) throw agentError
-  const agent = (availableAgents || []).find((candidate): candidate is { id: string; full_name: string; phone: string; routing_priority: number } =>
-    Boolean(candidate.phone && !busyAgentIds.has(candidate.id))
-  )
+  if (lastCallError) throw lastCallError
+
+  if (lastCall?.agent_id) {
+    const { data: lastAgent, error: lastAgentError } = await admin.from('profiles')
+      .select('id, full_name, phone, routing_priority, branch_id, is_active, is_available')
+      .eq('id', lastCall.agent_id).eq('organization_id', organization.id).maybeSingle() as {
+        data: InboundAgent | null; error: unknown
+      }
+    if (lastAgentError) throw lastAgentError
+    const sameBranch = Boolean(leadBranchId && lastAgent?.branch_id === leadBranchId)
+    if (!lastAgent || !lastAgent.is_active || !lastAgent.phone || !sameBranch) {
+      shouldSearchBranchFallback = true
+    } else if (!lastAgent.is_available || busyAgentIds.has(lastAgent.id)) {
+      // A working agent who is busy/unavailable owns this interaction. Do not
+      // unexpectedly send the caller to a different agent.
+      shouldSearchBranchFallback = false
+    } else {
+      agent = lastAgent
+    }
+  } else {
+    shouldSearchBranchFallback = true
+  }
+
+  if (!agent && shouldSearchBranchFallback && leadBranchId) {
+    const { data: branchAgents, error: branchAgentError } = await admin.from('profiles')
+      .select('id, full_name, phone, routing_priority, branch_id, is_active, is_available')
+      .eq('organization_id', organization.id).eq('branch_id', leadBranchId)
+      .eq('is_active', true).eq('is_available', true).not('phone', 'is', null)
+      .order('routing_priority', { ascending: true }) as { data: InboundAgent[] | null; error: unknown }
+    if (branchAgentError) throw branchAgentError
+    agent = (branchAgents || []).find((candidate) => !busyAgentIds.has(candidate.id)) || null
+  }
   console.log("5. Available Agent:", agent ? agent.id : 'NONE')
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')
   const callerId = process.env.AINVOX_CALLER_ID?.trim()
@@ -235,6 +310,7 @@ async function handleInbound(request: NextRequest) {
       lifecycle_id: lifecycleId,
       agent_phone: agent.phone,
       client_phone: callerPhone,
+      branch_id: leadBranchId,
       direction: 'inbound',
       status: 'initiated',
       ainvox_uuid: callUuid,

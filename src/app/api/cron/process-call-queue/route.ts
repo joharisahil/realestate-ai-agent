@@ -15,24 +15,27 @@ export async function GET(request: NextRequest) {
 
   const admin = createAdminClient()
   try {
-    const staleBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString()
-    const { data: staleCalls, error: staleLookupError } = await admin.from('calls')
-      .select('id')
-      .in('status', ['initiated', 'ringing'])
-      .lt('created_at', staleBefore) as { data: Array<{ id: string }> | null; error: { message: string } | null }
-    if (staleLookupError) throw staleLookupError
-
-    const staleCallIds = (staleCalls ?? []).map((call) => call.id)
     let staleFailedCount = 0
-    if (staleCallIds.length) {
+    const staleGroups = [
+      { statuses: ['initiated', 'ringing'], before: new Date(Date.now() - 5 * 60 * 1000).toISOString() },
+      { statuses: ['answered', 'in-progress'], before: new Date(Date.now() - 30 * 60 * 1000).toISOString() },
+    ]
+    for (const group of staleGroups) {
+      const { data: staleCalls, error: staleLookupError } = await admin.from('calls')
+        .select('id').in('status', group.statuses).lt('created_at', group.before) as {
+          data: Array<{ id: string }> | null; error: { message: string } | null
+        }
+      if (staleLookupError) throw staleLookupError
+      const staleCallIds = (staleCalls ?? []).map((call) => call.id)
+      if (!staleCallIds.length) continue
       const { data: failedStaleCalls, error: staleUpdateError } = await admin.from('calls')
         .update({ status: 'failed' } as never)
         .in('id', staleCallIds)
-        .in('status', ['initiated', 'ringing'])
-        .lt('created_at', staleBefore)
+        .in('status', group.statuses)
+        .lt('created_at', group.before)
         .select('id') as { data: Array<{ id: string }> | null; error: { message: string } | null }
       if (staleUpdateError) throw staleUpdateError
-      staleFailedCount = failedStaleCalls?.length ?? 0
+      staleFailedCount += failedStaleCalls?.length ?? 0
     }
     console.log(`[stale-cleanup] Marked ${staleFailedCount} stale calls as failed`, staleFailedCount)
 
