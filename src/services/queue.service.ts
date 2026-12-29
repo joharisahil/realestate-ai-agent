@@ -27,6 +27,7 @@ export interface EnqueueCallOptions {
   retryChainId?: string | null
   excludedAgentIds?: string[]
   relatedFollowupId?: string | null
+  assignedAgentId?: string | null
   scheduledAt?: string | Date
   notifyAfterHours?: boolean
 }
@@ -135,8 +136,13 @@ export async function getOrganizationCallSettings(organizationId: string, branch
 
 function isBusinessDay(date: Pick<ZonedParts, 'year' | 'month' | 'day'>, settings: OrganizationCallSettings): boolean {
   if (!settings.business_days?.length) return true
-  const dayName = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' }).format(new Date(Date.UTC(date.year, date.month - 1, date.day, 12)))
-  return settings.business_days.some((day) => day.toLowerCase() === dayName.toLowerCase())
+  const dayName = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' })
+    .format(new Date(Date.UTC(date.year, date.month - 1, date.day, 12)))
+  const dayPrefix = dayName.slice(0, 3).toLowerCase()
+  return settings.business_days.some((day) => {
+    const normalized = String(day).trim().toLowerCase()
+    return normalized === dayName.toLowerCase() || normalized.slice(0, 3) === dayPrefix
+  })
 }
 
 export function isWithinBusinessHours(date: Date, inputSettings?: Partial<OrganizationCallSettings> | null): boolean {
@@ -225,6 +231,7 @@ export async function enqueueLead(
   if (existing) {
     const existingUpdate: Record<string, unknown> = {}
     if (options.relatedFollowupId) existingUpdate.related_followup_id = options.relatedFollowupId
+    if (options.assignedAgentId && existing.status === 'pending') existingUpdate.assigned_agent_id = options.assignedAgentId
     if (options.scheduledAt && existing.status === 'pending') existingUpdate.scheduled_at = scheduledAt.toISOString()
     if (Object.keys(existingUpdate).length) {
       const { error: followupLinkError } = await admin.from('call_queue')
@@ -252,6 +259,9 @@ export async function enqueueLead(
     retry_chain_id: options.retryChainId || null,
     excluded_agent_ids: Array.from(new Set(options.excludedAgentIds || [])),
     related_followup_id: options.relatedFollowupId || null,
+    assigned_agent_id: options.assignedAgentId || null,
+    dispatch_attempts: 0,
+    last_dispatch_at: null,
   } as never).select('id, scheduled_at').single() as {
     data: { id: string; scheduled_at: string } | null
     error: { code?: string; message: string } | null
@@ -295,15 +305,17 @@ export async function dequeueNext(organizationId: string) {
       table: 'call_queue',
       filters: { organization_id: organizationId, status: 'pending', scheduled_at_lte: now },
       order: [
+        { column: 'scheduled_at', ascending: true },
         { column: 'priority', ascending: false },
         { column: 'created_at', ascending: true },
       ],
       limit: 1,
-      query: `SELECT * FROM call_queue WHERE organization_id = '${organizationId}' AND status = 'pending' AND scheduled_at <= '${now}' ORDER BY priority DESC, created_at ASC LIMIT 1`,
+      query: `SELECT * FROM call_queue WHERE organization_id = '${organizationId}' AND status = 'pending' AND scheduled_at <= '${now}' ORDER BY scheduled_at ASC, priority DESC, created_at ASC LIMIT 1`,
     })
     const { data: next, error } = await admin.from('call_queue').select('*')
       .eq('organization_id', organizationId).eq('status', 'pending')
       .lte('scheduled_at', now)
+      .order('scheduled_at', { ascending: true })
       .order('priority', { ascending: false })
       .order('created_at', { ascending: true }).limit(1).maybeSingle() as {
         data: { id: string; organization_id: string; lead_id: string; status: string; scheduled_at: string; priority: number; attempts: number; created_at: string } | null

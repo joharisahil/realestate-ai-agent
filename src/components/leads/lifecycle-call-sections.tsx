@@ -20,13 +20,31 @@ type LeadCallContext = {
   status: string
 }
 
+const TIMELINE_DATE_FORMATTER = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+
+function formatTimelineDate(value: string) {
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) ? TIMELINE_DATE_FORMATTER.format(date) : '—'
+}
+
 function title(icon: typeof Phone, label: string) {
   const Icon = icon
   return <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Icon className="h-4 w-4 text-blue-600" />{label}</h3>
 }
 
 function DateTime({ value }: { value: string }) {
-  return <time dateTime={value}>{new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}</time>
+  return <time dateTime={value}>{formatTimelineDate(value)}</time>
+}
+
+function normalizeTimelineBody(body: string) {
+  return body.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?\b/g, (iso) => {
+    const date = new Date(iso)
+    return Number.isFinite(date.getTime()) ? TIMELINE_DATE_FORMATTER.format(date) : '—'
+  })
 }
 
 function getRequirements(call: Record<string, any>) {
@@ -64,12 +82,12 @@ function ShareHistory({ section }: { section: LifecycleCallSection }) {
   for (const view of section.propertyViews) viewsByProperty.set(view.property_id, (viewsByProperty.get(view.property_id) ?? 0) + 1)
   return <section className="mt-5 border-t border-slate-100 pt-4">{title(CheckCheck, 'WhatsApp Sent Properties')}{section.propertiesShared.length ? <ul className="mt-3 space-y-2">{section.propertiesShared.map(share => {
     const propertyViews = section.propertyViews.filter(view => view.property_id === share.property_id)
-    return <li key={share.id} className="rounded-lg bg-slate-50 px-3 py-2 text-sm"><div className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 truncate font-medium text-slate-800">{share.property?.title ?? 'Property listing'}</span><span className="text-xs capitalize text-slate-500">{share.status || 'sent'}</span><span className="text-xs text-slate-400">{new Date(share.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span>{viewsByProperty.get(share.property_id) ? <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Viewed {viewsByProperty.get(share.property_id)}Ã—</span> : null}</div>{propertyViews.length > 0 && <p className="mt-1 text-[11px] text-slate-500">Viewed: {propertyViews.map(view => new Date(view.viewed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })).join(' Â· ')}</p>}</li>
+    return <li key={share.id} className="rounded-lg bg-slate-50 px-3 py-2 text-sm"><div className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 truncate font-medium text-slate-800">{share.property?.title ?? 'Property listing'}</span><span className="text-xs capitalize text-slate-500">{share.status || 'sent'}</span><span className="text-xs text-slate-400">{formatTimelineDate(share.created_at)}</span>{viewsByProperty.get(share.property_id) ? <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Viewed {viewsByProperty.get(share.property_id)}×</span> : null}</div>{propertyViews.length > 0 && <p className="mt-1 text-[11px] text-slate-500">Viewed: {propertyViews.map(view => formatTimelineDate(view.viewed_at)).join(' · ')}</p>}</li>
   })}</ul> : <p className="mt-2 text-sm text-slate-500">No properties were sent during this call interval.</p>}</section>
 }
 
 function FollowupHistory({ section }: { section: LifecycleCallSection }) {
-  return <section className="mt-5 border-t border-slate-100 pt-4">{title(CalendarDays, 'Follow-ups Created')}{section.followupsCreated.length ? <ul className="mt-3 space-y-2">{section.followupsCreated.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="min-w-0 flex-1 capitalize font-medium text-slate-800">{String(item.type).replaceAll('_', ' ')}</span><span className="text-xs capitalize text-slate-500">{item.status}</span><span className="text-xs text-slate-600">Due {new Date(item.due_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No follow-ups were created during this call interval.</p>}</section>
+  return <section className="mt-5 border-t border-slate-100 pt-4">{title(CalendarDays, 'Follow-ups Created')}{section.followupsCreated.length ? <ul className="mt-3 space-y-2">{section.followupsCreated.map(item => <li key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="min-w-0 flex-1 capitalize font-medium text-slate-800">{String(item.type).replaceAll('_', ' ')}</span><span className="text-xs capitalize text-slate-500">{item.status}</span><span className="text-xs text-slate-600">Due {formatTimelineDate(item.due_at)}</span></li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No follow-ups were created during this call interval.</p>}</section>
 }
 
 const ACTIVITY_ICONS: Record<string, typeof FileText> = {
@@ -95,8 +113,8 @@ function ActivityTimeline({ activities, readOnly }: { activities: LifecycleTimel
         <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600"><Icon className="h-3.5 w-3.5" /></span>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold leading-5 text-slate-900">{activity.title}</p>
-          {activity.body && <p className="mt-0.5 whitespace-pre-wrap text-[11px] leading-4 text-slate-600">{activity.body}</p>}
-          <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-slate-400"><time>{new Date(activity.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}</time><span>Â· {activity.agent_name || (activity.type === 'property_view' ? 'Client' : 'System')}</span></div>
+          {activity.body && <p className="mt-0.5 whitespace-pre-wrap text-[11px] leading-4 text-slate-600">{normalizeTimelineBody(activity.body)}</p>}
+          <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-slate-400"><time>{formatTimelineDate(activity.created_at)}</time><span>· {activity.agent_name || (activity.type === 'property_view' ? 'Client' : 'System')}</span></div>
         </div>
       </li>
     })}</ol> : <p className="mt-4 text-sm text-slate-500">No activity recorded in this lifecycle.</p>}

@@ -82,7 +82,8 @@ export class CallService {
       lifecycle_id: lifecycleId,
       direction: 'outbound',
       status: 'initiated',
-      agent_attempts: callOptions.callAttempt || 0,
+      agent_attempts: callOptions.assignedAgentId ? 0 : callOptions.callAttempt || 0,
+      client_attempts: callOptions.assignedAgentId ? callOptions.callAttempt || 0 : 0,
       notes: callOptions.retryChainId ? `Automatic agent retry; routing chain ${callOptions.retryChainId}.` : null,
     } as never).select('id').single() as { data: { id: string } | null; error: unknown }
     if (callError || !callLog) {

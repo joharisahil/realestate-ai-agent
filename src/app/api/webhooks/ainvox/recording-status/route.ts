@@ -13,7 +13,6 @@ function toPlaybackUrl(value: unknown): string | null {
         ? `/api/webhooks/ainvox/recording?path=${encodeURIComponent(path.replace(/^\/+/, ''))}`
         : null
     }
-
     if (/^https?:\/\//i.test(recording)) return url.toString()
   } catch {
     // Ainvox can send a storage path instead of a full URL.
@@ -40,6 +39,9 @@ export async function POST(request: NextRequest) {
       data.filePath || data.file_path || data.recordingPath || data.recording_path || data.path || recordingObject?.path || data.recording
     )
 
+    if (!recordingUrl) {
+      console.warn('[ainvox-recording] recording_url is null; AI processing cannot be triggered.', { phoneNumber })
+    }
     if (!phoneNumber || !recordingUrl) {
       return NextResponse.json({ error: 'Call phone number and recording URL/path are required.' }, { status: 400 })
     }
@@ -55,17 +57,17 @@ export async function POST(request: NextRequest) {
       direction: string
       answered_at: string | null
       created_at: string
+      agent_id: string | null
+      wrap_up_status: 'pending' | 'completed' | 'skipped' | null
+      wrap_up_agent_id: string | null
     }
     let call: MatchedCall | null = null
     for (let attempt = 0; attempt <= 3; attempt++) {
       const organizationIsValid = typeof payloadOrganizationId === 'string' && /^[0-9a-f-]{36}$/i.test(payloadOrganizationId)
       const inboundMatches: MatchedCall[] = []
 
-      // Inbound recording callbacks carry the agent's phone. Match directly
-      // against calls.agent_phone and also against the agent profile phone for
-      // rows created before agent_phone was added.
       let inboundByPhone = admin.from('calls')
-        .select('id, lead_id, organization_id, status, direction, answered_at, created_at')
+        .select('id, lead_id, organization_id, status, direction, answered_at, created_at, agent_id, wrap_up_status, wrap_up_agent_id')
         .eq('agent_phone', phoneNumber)
         .eq('direction', 'inbound')
         .gte('created_at', cutoff)
@@ -89,7 +91,7 @@ export async function POST(request: NextRequest) {
 
       if (matchingAgentIds.length > 0) {
         let inboundByAgent = admin.from('calls')
-          .select('id, lead_id, organization_id, status, direction, answered_at, created_at')
+          .select('id, lead_id, organization_id, status, direction, answered_at, created_at, agent_id, wrap_up_status, wrap_up_agent_id')
           .in('agent_id', matchingAgentIds)
           .eq('direction', 'inbound')
           .gte('created_at', cutoff)
@@ -107,8 +109,6 @@ export async function POST(request: NextRequest) {
         new Date(right.created_at).getTime() - new Date(left.created_at).getTime()
       )[0] || null
 
-      // Outbound callbacks carry the client's phone. Resolve the lead first,
-      // then select its newest outbound call from the same 30-minute window.
       if (!call) {
         let leadQuery = admin.from('leads').select('id').eq('phone', phoneNumber)
         if (organizationIsValid) leadQuery = leadQuery.eq('organization_id', payloadOrganizationId)
@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
         const leadIds = (matchingLeads || []).map((lead) => lead.id)
         if (leadIds.length > 0) {
           let outboundQuery = admin.from('calls')
-            .select('id, lead_id, organization_id, status, direction, answered_at, created_at')
+            .select('id, lead_id, organization_id, status, direction, answered_at, created_at, agent_id, wrap_up_status, wrap_up_agent_id')
             .in('lead_id', leadIds)
             .eq('direction', 'outbound')
             .gte('created_at', cutoff)
@@ -147,6 +147,35 @@ export async function POST(request: NextRequest) {
     if (call.direction === 'inbound') {
       callUpdate.status = 'completed'
       if (!call.answered_at) callUpdate.answered_at = new Date().toISOString()
+      callUpdate.wrap_up_status = call.wrap_up_status ?? 'pending'
+      if (call.wrap_up_agent_id == null) {
+        let wrapAgentId = call.agent_id
+        if (!wrapAgentId) {
+          const { data: leadRow } = await admin
+            .from('leads')
+            .select('assigned_to')
+            .eq('id', call.lead_id)
+            .eq('organization_id', call.organization_id)
+            .maybeSingle() as { data: { assigned_to: string | null } | null }
+          wrapAgentId = leadRow?.assigned_to ?? null
+        }
+        if (wrapAgentId) callUpdate.wrap_up_agent_id = wrapAgentId
+      }
+    } else if (call.status === 'completed') {
+      callUpdate.wrap_up_status = call.wrap_up_status ?? 'pending'
+      if (call.wrap_up_agent_id == null) {
+        let wrapAgentId = call.agent_id
+        if (!wrapAgentId) {
+          const { data: leadRow } = await admin
+            .from('leads')
+            .select('assigned_to')
+            .eq('id', call.lead_id)
+            .eq('organization_id', call.organization_id)
+            .maybeSingle() as { data: { assigned_to: string | null } | null }
+          wrapAgentId = leadRow?.assigned_to ?? null
+        }
+        if (wrapAgentId) callUpdate.wrap_up_agent_id = wrapAgentId
+      }
     }
     const { error: callUpdateError } = await admin
       .from('calls')
@@ -176,9 +205,7 @@ export async function POST(request: NextRequest) {
       if (activityUpdateError) throw activityUpdateError
     }
 
-    // Run after the webhook response is sent so the provider is not held open
-    // while transcription and analysis complete.
-    if (call.status === 'completed' || call.direction === 'inbound') after(async () => {
+    if (recordingUrl) after(async () => {
       try {
         const appUrl = process.env.NEXT_PUBLIC_APP_URL
         const cronSecret = process.env.CRON_SECRET

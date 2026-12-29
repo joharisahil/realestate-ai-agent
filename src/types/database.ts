@@ -361,6 +361,10 @@ export interface Database {
           attempts: number
           retry_chain_id: string | null
           excluded_agent_ids: string[]
+          related_followup_id: string | null
+          assigned_agent_id: string | null
+          dispatch_attempts: number
+          last_dispatch_at: string | null
           created_at: string
         }
         Insert: {
@@ -373,6 +377,10 @@ export interface Database {
           attempts?: number
           retry_chain_id?: string | null
           excluded_agent_ids?: string[]
+          related_followup_id?: string | null
+          assigned_agent_id?: string | null
+          dispatch_attempts?: number
+          last_dispatch_at?: string | null
           created_at?: string
         }
         Update: {
@@ -385,6 +393,10 @@ export interface Database {
           attempts?: number
           retry_chain_id?: string | null
           excluded_agent_ids?: string[]
+          related_followup_id?: string | null
+          assigned_agent_id?: string | null
+          dispatch_attempts?: number
+          last_dispatch_at?: string | null
           created_at?: string
         }
       }
@@ -420,6 +432,8 @@ export interface Database {
           agent_answered_at: string | null
           client_ringing_at: string | null
           client_answered_at: string | null
+          wrap_up_status: 'pending' | 'completed' | 'skipped' | null
+          wrap_up_agent_id: string | null
         }
         Insert: {
           id?: string
@@ -452,6 +466,8 @@ export interface Database {
           agent_answered_at?: string | null
           client_ringing_at?: string | null
           client_answered_at?: string | null
+          wrap_up_status?: 'pending' | 'completed' | 'skipped' | null
+          wrap_up_agent_id?: string | null
         }
         Update: {
           id?: string
@@ -484,6 +500,8 @@ export interface Database {
           agent_answered_at?: string | null
           client_ringing_at?: string | null
           client_answered_at?: string | null
+          wrap_up_status?: 'pending' | 'completed' | 'skipped' | null
+          wrap_up_agent_id?: string | null
         }
       }
       property_shares: {

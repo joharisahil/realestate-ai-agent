@@ -22,6 +22,7 @@ interface LeadCardProps {
     created_at: string
     assigned_to?: string | null
     profiles?: { full_name: string; avatar_url?: string | null } | null
+    metadata?: Record<string, unknown> | null
   }
 }
 
@@ -45,6 +46,7 @@ export default function LeadCard({ lead }: LeadCardProps) {
             <h3 className="text-slate-900 font-semibold text-sm truncate group-hover:text-rose-300 transition-colors">
               {lead.full_name}
             </h3>
+            {lead.metadata?.call_not_picked === true && <span className="mt-1 inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">Call Not Picked</span>}
             <div className="flex items-center gap-1.5 mt-0.5">
               <Phone className="w-3 h-3 text-slate-500" />
               <span className="text-slate-500 text-xs font-mono">{lead.phone}</span>

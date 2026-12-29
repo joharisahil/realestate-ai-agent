@@ -130,6 +130,7 @@ export default function LeadsDataTable({ leads, totalCount, stats, page, limit, 
                 <td className="max-w-[230px] px-3 py-3 align-middle">
                   <div className="flex min-w-0 items-center gap-2">
                     <Link href={`/leads/${lead.id}`} className="truncate text-sm font-semibold text-slate-900 hover:text-blue-700">{lead.full_name}</Link>
+                    {lead.callNotPicked && <Link href={`/leads/${lead.id}`} className="inline-flex shrink-0 items-center rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-800 ring-1 ring-inset ring-rose-200">Call Not Picked</Link>}
                     {lead.inboundReviewRequired ? (
                       <Link href={`/leads/${lead.id}`} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 text-[9px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200" aria-label={`Inbound call review required for ${lead.full_name}`}>
                         <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />Action Required: Inbound Call

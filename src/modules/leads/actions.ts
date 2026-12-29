@@ -562,6 +562,7 @@ export async function createFollowup(
     if (parsed.data.type === 'call') {
       await enqueueLead(lead.id, false, ctx.profile.organization_id, {
         relatedFollowupId: followup.id,
+        assignedAgentId: ctx.profile.id,
         scheduledAt: parsed.data.dueDate,
         notifyAfterHours: false,
       })

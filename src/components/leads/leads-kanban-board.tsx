@@ -110,6 +110,7 @@ export default function LeadsKanbanBoard({ leads: initialLeads }: { leads: LeadL
                                   </button>
                                   <div className="min-w-0 flex-1">
                                     <Link href={`/leads/${lead.id}`} className="block truncate text-sm font-semibold text-slate-900 hover:text-blue-700">{lead.full_name}</Link>
+                                    {lead.callNotPicked && <span className="mt-1 inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">Call Not Picked</span>}
                                     <p className="mt-1 flex items-center gap-1.5 truncate text-xs text-slate-500"><Phone className="h-3 w-3 shrink-0" />{lead.phone || 'No phone'}</p>
                                   </div>
                                   <PriorityBadge priority={lead.priority} />

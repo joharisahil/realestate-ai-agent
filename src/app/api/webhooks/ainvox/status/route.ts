@@ -1,7 +1,8 @@
 import { after, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { initiateAinvoxLegCall } from '@/services/ainvox.service'
+import { initiateAinvoxCall } from '@/services/ainvox.service'
 import { enqueueLead } from '@/services/queue.service'
+import { sendAfterHoursCallQueueTemplate } from '@/services/whatsapp/whatsapp.service'
 
 export const maxDuration = 30
 
@@ -20,6 +21,17 @@ const STATUS_MAP: Record<string, string> = {
   canceled: 'canceled',
   cancelled: 'canceled',
 }
+
+type InboundAgent = {
+  id: string
+  full_name: string
+  phone: string | null
+  routing_priority: number
+  branch_id: string | null
+  is_active: boolean
+  is_available: boolean
+}
+
 function getPlaybackUrl(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null
   const recording = value.trim()
@@ -32,7 +44,6 @@ function getPlaybackUrl(value: unknown): string | null {
       return `/api/webhooks/ainvox/recording?path=${encodeURIComponent(path.replace(/^\/+/, ''))}`
     }
     if (url.protocol === 'https:' || url.protocol === 'http:') {
-      // Relative Ainvox media paths require auth and should go through our proxy.
       if (url.origin === 'https://app.ainvox.com' && !/^https?:\/\//i.test(recording)) {
         return `/api/webhooks/ainvox/recording?path=${encodeURIComponent(recording.replace(/^\/+/, ''))}`
       }
@@ -67,6 +78,17 @@ function withoutOptionalCallTimestamps(values: Record<string, unknown>) {
   const safeValues = { ...values }
   for (const column of OPTIONAL_CALL_TIMESTAMP_COLUMNS) delete safeValues[column]
   return safeValues
+}
+
+function timelineDate(value: string | number | Date) {
+  const date = value instanceof Date ? value : new Date(value)
+  return Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(date)
+    : '—'
+}
+
+function markCallNotPicked(metadata: Record<string, unknown> | null, callId: string, reason: string) {
+  return { ...(metadata || {}), call_not_picked: true, call_not_picked_at: new Date().toISOString(), call_not_picked_reason: reason, call_not_picked_call_id: callId }
 }
 
 async function updateCallWithTimestampFallback<T>(
@@ -122,20 +144,22 @@ export async function POST(request: Request) {
 
     const admin = createAdminClient()
     type CallLog = {
-      id: string; lead_id: string; organization_id: string; agent_id: string | null; status: string
+      id: string; lead_id: string; organization_id: string; branch_id: string | null; agent_id: string | null; status: string
       direction: string
       duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string
       notes: string | null; agent_attempts: number; client_attempts: number; agent_status: string | null
       client_status: string | null; ringing_at: string | null; answered_at: string | null
       ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null
       client_ringing_at: string | null; client_answered_at: string | null
+      wrap_up_status: 'pending' | 'completed' | 'skipped' | null
+      wrap_up_agent_id: string | null
     }
     let callLog: CallLog | null = null
     let omitOptionalTimestamps = false
     for (let retry = 0; retry <= 3; retry++) {
       const selectFields = omitOptionalTimestamps
-        ? 'id, lead_id, organization_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status'
-        : 'id, lead_id, organization_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at'
+        ? 'id, lead_id, organization_id, branch_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id'
+        : 'id, lead_id, organization_id, branch_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at, wrap_up_status, wrap_up_agent_id'
       const findCall = async (phoneLeg: 'agent' | 'client' | null) => {
         const runLookup = async (fields: string) => {
           let query: any = admin.from('calls').select(fields)
@@ -153,15 +177,12 @@ export async function POST(request: Request) {
         if (result.error && !omitOptionalTimestamps && isMissingCallTimestampColumn(result.error)) {
           console.warn('[ainvox-status] Optional call timestamp column missing; retrying lookup without timestamp fields.', result.error)
           omitOptionalTimestamps = true
-          result = await runLookup('id, lead_id, organization_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status')
+          result = await runLookup('id, lead_id, organization_id, branch_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id')
         }
         if (result.error) throw result.error
         return result.data
       }
 
-      // Ainvox reports the agent number in phoneNumber on the inbound client
-      // leg too. Use the inbound agent_phone row before the leg UUID, which
-      // may differ from the UUID saved when the call was created.
       callLog = leg === 'client' && agentPhone ? await findCall('client') : null
       if (!callLog && uuid) callLog = await findCall(null)
       if (!callLog && leg !== 'client' && agentPhone) {
@@ -174,11 +195,7 @@ export async function POST(request: Request) {
     }
 
     if (!callLog) {
-      console.error('Ainvox status call row was still missing after 3 retries:', {
-        uuid,
-        agentPhone,
-        leg,
-      })
+      console.error('Ainvox status call row was still missing after 3 retries:', { uuid, agentPhone, leg })
       return NextResponse.json({ success: true, ignored: 'Call log not found.' }, { status: 200 })
     }
 
@@ -192,41 +209,65 @@ export async function POST(request: Request) {
       ? new Date(parsedEventTime).toISOString()
       : new Date().toISOString()
     const previousRingingAt = leg === 'agent' ? callLog.agent_ringing_at : leg === 'client' ? callLog.client_ringing_at : callLog.ringing_at
-    const previousAnsweredAt = leg === 'agent' ? callLog.agent_answered_at : leg === 'client' ? callLog.client_answered_at : callLog.answered_at
+    const previousAnsweredAt = leg === 'agent'
+      ? callLog.agent_answered_at
+      : leg === 'client'
+        ? callLog.client_answered_at
+        : callLog.answered_at
+    const previousLegState = leg === 'agent' ? callLog.agent_status : leg === 'client' ? callLog.client_status : callLog.status
+    const callWasAnswered = Boolean(previousAnsweredAt) || ['answered', 'in-progress', 'in_progress'].includes(String(previousLegState || '').toLowerCase())
     const ringingAt = status === 'ringing' ? (previousRingingAt || eventAt) : previousRingingAt
-    const clientLegCompleted = leg === 'client' && status === 'completed'
-    const answeredAt = status === 'answered' || clientLegCompleted ? (previousAnsweredAt || eventAt) : previousAnsweredAt
+    const answeredAt = status === 'answered' ? (previousAnsweredAt || eventAt) : previousAnsweredAt
+    const effectiveStatus = status === 'completed' && !callWasAnswered ? 'no-answer' : status
     const answeredTimeMs = answeredAt ? new Date(answeredAt).getTime() : null
     const ringingTimeMs = ringingAt ? new Date(ringingAt).getTime() : null
-    const ringEndMs = answeredTimeMs ?? (['completed', 'no-answer', 'busy', 'failed'].includes(status) ? parsedEventTime ?? Date.now() : null)
-    const ringTimeoutSeconds = ringingTimeMs !== null && ringEndMs !== null
-      ? Math.max(0, Math.floor((ringEndMs - ringingTimeMs) / 1000))
-      : callLog.ring_timeout_seconds
-    // Preserve the provider's completed status. A short duration alone cannot
-    // establish that the callee failed to answer; retries require an explicit
-    // no-answer or busy event from Ainvox.
-    const eventStatus = status
+    const connectedRingSeconds = ringingTimeMs !== null && answeredTimeMs !== null && answeredTimeMs >= ringingTimeMs
+      ? Math.floor((answeredTimeMs - ringingTimeMs) / 1000)
+      : null
+    const unansweredEndMs = ['completed', 'no-answer', 'busy', 'failed'].includes(effectiveStatus) ? parsedEventTime ?? Date.now() : null
+    const unansweredRingSeconds = ringingTimeMs !== null && answeredTimeMs === null && unansweredEndMs !== null && unansweredEndMs >= ringingTimeMs
+      ? Math.floor((unansweredEndMs - ringingTimeMs) / 1000)
+      : null
+    const ringTimeoutSeconds = connectedRingSeconds ?? unansweredRingSeconds ?? callLog.ring_timeout_seconds
+    const eventStatus = effectiveStatus
     const incomingRecordingUrl = getPlaybackUrl(data.recordingUrl || data.recording_url || data.recordingPath || data.recording_path || data.recording)
     const recordingUrl = incomingRecordingUrl || callLog.recording_url
     const duration = parsedDuration !== null && Number.isFinite(parsedDuration) ? parsedDuration : callLog.duration
     const terminalStatuses = new Set(['completed', 'failed', 'busy', 'no-answer', 'canceled'])
-    // Provider callbacks can arrive more than once and sometimes out of order.
     const legStatusColumn = leg === 'agent' ? 'agent_status' : leg === 'client' ? 'client_status' : null
     const previousLegStatus = leg === 'agent' ? callLog.agent_status : leg === 'client' ? callLog.client_status : null
     if (leg ? Boolean(previousLegStatus && terminalStatuses.has(previousLegStatus)) : terminalStatuses.has(callLog.status)) {
       return NextResponse.json({ success: true, ignored: 'Call leg already has a terminal status.' })
     }
 
-    const effectiveStatus = eventStatus
     const attemptColumn = leg === 'agent' ? 'agent_attempts' : leg === 'client' ? 'client_attempts' : null
-    const explicitMissedStatus = status === 'no-answer' || status === 'busy'
+    const explicitMissedStatus = effectiveStatus === 'no-answer' || effectiveStatus === 'busy'
     const failureReason = Boolean(leg && explicitMissedStatus)
-    const retryEligible = failureReason && !answeredAt
+    const retryEligible = failureReason && !callWasAnswered && (leg !== 'client' || callLog.direction === 'outbound')
     const currentAttempts = leg === 'agent' ? callLog.agent_attempts : leg === 'client' ? callLog.client_attempts : 0
     let update: Record<string, unknown> = { status: effectiveStatus }
-    // Each webhook leg updates only its own status column. In particular, an
-    // agent-leg event leaves client_status untouched (normally null) until
-    // Ainvox reports the client leg.
+
+    // Wrap-up assignment: always set both status and agent id when the call completes.
+    if (effectiveStatus === 'completed') {
+      // Keep completed/skipped rows unchanged; a new row may already contain
+      // the schema default ('pending') before any status webhook arrives.
+      update.wrap_up_status = callLog.wrap_up_status ?? 'pending'
+      if (callLog.wrap_up_agent_id == null) {
+        let wrapAgentId = callLog.agent_id
+        if (!wrapAgentId) {
+          const { data: leadRow } = await admin
+            .from('leads')
+            .select('assigned_to')
+            .eq('id', callLog.lead_id)
+            .eq('organization_id', callLog.organization_id)
+            .maybeSingle() as { data: { assigned_to: string | null } | null }
+          wrapAgentId = leadRow?.assigned_to ?? null
+        }
+        if (wrapAgentId) update.wrap_up_agent_id = wrapAgentId
+      }
+      update.notes = `${callLog.notes || ''} | outcome=completed`
+    }
+
     if (leg === 'agent') update.agent_status = eventStatus
     else if (leg === 'client') update.client_status = eventStatus
     if (parsedDuration !== null && Number.isFinite(parsedDuration)) update.duration = parsedDuration
@@ -236,7 +277,7 @@ export async function POST(request: Request) {
       if (leg === 'agent') update.agent_ringing_at = ringingAt
       if (leg === 'client') update.client_ringing_at = ringingAt
     }
-    if ((status === 'answered' || clientLegCompleted) && answeredAt) {
+    if (status === 'answered' && answeredAt) {
       update.answered_at = answeredAt
       if (leg === 'agent') update.agent_answered_at = answeredAt
       if (leg === 'client') update.client_answered_at = answeredAt
@@ -247,8 +288,158 @@ export async function POST(request: Request) {
       update = withoutOptionalCallTimestamps(update)
     }
 
+    if (callLog.direction === 'inbound' && leg === 'agent' && failureReason && retryEligible) {
+      const { data: inboundLead, error: inboundLeadError } = await admin.from('leads')
+        .select('id, organization_id, branch_id, assigned_to, full_name, phone, source, metadata')
+        .eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id).maybeSingle() as {
+          data: { id: string; organization_id: string; branch_id: string | null; assigned_to: string | null; full_name: string; phone: string | null; source: string; metadata: Record<string, unknown> | null } | null
+          error: unknown
+        }
+      if (inboundLeadError) throw inboundLeadError
+      if (!inboundLead) return NextResponse.json({ success: true, ignored: 'Inbound lead not found.' })
+      const isNewCaller = callLog.notes?.includes('Inbound new caller') === true
+      const alreadyEscalated = callLog.notes?.includes('escalated to another branch') === true
+      const inboundOutcome = isNewCaller ? (alreadyEscalated ? 'agent_no_answer_branch_exhausted' : 'inbound_branch_escalation_pending') : 'agent_no_answer_existing_lead'
+      const { error: missedCallError } = await admin.from('calls').update({
+        status: 'no-answer', agent_status: 'no-answer', agent_attempts: (callLog.agent_attempts || 0) + 1,
+        notes: `${callLog.notes || ''} | outcome=${inboundOutcome}`,
+        ...(ringTimeoutSeconds !== null ? { ring_timeout_seconds: ringTimeoutSeconds } : {}),
+        ...(ringingAt ? { ringing_at: ringingAt, agent_ringing_at: ringingAt } : {}),
+      } as never).eq('id', callLog.id).eq('status', callLog.status)
+      if (missedCallError) throw missedCallError
+
+      if (isNewCaller && !alreadyEscalated) {
+        const { data: otherBranches, error: otherBranchesError } = await admin.from('branches')
+          .select('id, name').eq('organization_id', callLog.organization_id).eq('is_active', true)
+          .neq('id', inboundLead.branch_id || '00000000-0000-0000-0000-000000000000') as {
+            data: Array<{ id: string; name: string }> | null; error: unknown
+          }
+        if (otherBranchesError) throw otherBranchesError
+        let escalatedAgent: InboundAgent | null = null
+        let escalatedBranch: { id: string; name: string } | null = null
+        for (const branch of otherBranches || []) {
+          const { data: busyRows, error: busyRowsError } = await admin.from('calls').select('agent_id')
+            .eq('organization_id', callLog.organization_id).eq('branch_id', branch.id)
+            .in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+            .gt('created_at', new Date(Date.now() - 30 * 60 * 1000).toISOString()).not('agent_id', 'is', null) as {
+              data: Array<{ agent_id: string | null }> | null; error: unknown
+            }
+          if (busyRowsError) throw busyRowsError
+          const busyIds = new Set((busyRows || []).map(row => row.agent_id).filter((id): id is string => Boolean(id)))
+          const { data: candidates, error: candidateError } = await admin.from('profiles')
+            .select('id, full_name, phone, routing_priority, branch_id, is_active, is_available')
+            .eq('organization_id', callLog.organization_id).eq('branch_id', branch.id)
+            .eq('is_active', true).eq('is_available', true).not('phone', 'is', null)
+            .order('routing_priority', { ascending: true }) as { data: InboundAgent[] | null; error: unknown }
+          if (candidateError) throw candidateError
+          const candidate = (candidates || []).find(item => !busyIds.has(item.id))
+          if (candidate) { escalatedAgent = candidate; escalatedBranch = branch; break }
+        }
+
+        if (escalatedAgent && escalatedBranch && inboundLead.phone) {
+          try {
+            const { uuid: escalationUuid } = await initiateAinvoxCall(escalatedAgent.phone!, 'agent', inboundLead.id, escalatedAgent.id)
+            const { data: escalationCall, error: escalationInsertError } = await admin.from('calls').insert({
+              organization_id: callLog.organization_id, branch_id: escalatedBranch.id, lead_id: inboundLead.id,
+              agent_id: escalatedAgent.id, direction: 'inbound', status: 'initiated', ainvox_uuid: escalationUuid,
+              agent_status: 'initiated', client_phone: inboundLead.phone,
+              notes: `Inbound new caller; default branch had no answer; escalated to another branch (${escalatedBranch.name}).`,
+            } as never).select('id').single() as { data: { id: string } | null; error: unknown }
+            if (escalationInsertError || !escalationCall) throw escalationInsertError || new Error('Could not save escalated call.')
+            const { error: escalationActivityError } = await admin.from('lead_activities').insert({
+              lead_id: inboundLead.id, organization_id: callLog.organization_id, performed_by: escalatedAgent.id,
+              type: 'call', title: 'Call Not Connected — Agent No Answer (Escalated to Other Branch)',
+              body: `No answer in default branch. Escalated to ${escalatedBranch.name}. ${escalatedAgent.full_name} is being called.`,
+              metadata: { call_id: callLog.id, escalation_call_id: escalationCall.id, outcome: 'inbound_branch_escalated', branch_id: escalatedBranch.id, agent_id: escalatedAgent.id, ring_timeout_seconds: ringTimeoutSeconds },
+            } as never)
+            if (escalationActivityError) console.error('[ainvox-status] Could not log inbound branch escalation:', escalationActivityError)
+            return NextResponse.json({ success: true, escalated: true, branchId: escalatedBranch.id, agentId: escalatedAgent.id })
+          } catch (escalationError) {
+            console.error('[ainvox-status] Cross-branch inbound escalation failed; handling as exhausted:', escalationError)
+          }
+        }
+      }
+
+      const exhausted = isNewCaller
+      const outcome = exhausted ? 'agent_no_answer_branch_exhausted' : 'agent_no_answer_existing_lead'
+      const { error: flagError } = await admin.from('leads').update({ metadata: markCallNotPicked(inboundLead.metadata, callLog.id, outcome) } as never)
+        .eq('id', inboundLead.id).eq('organization_id', callLog.organization_id)
+      if (flagError) console.error('[ainvox-status] Could not set Call Not Picked flag:', flagError)
+
+      let notificationIds = exhausted ? [] : (callLog.agent_id ? [callLog.agent_id] : [])
+      let callbackAgentId = callLog.agent_id
+      let callbackAgentName = 'assigned agent'
+      if (exhausted) {
+        let adminsQuery = admin.from('profiles').select('id, full_name')
+          .eq('organization_id', callLog.organization_id)
+        adminsQuery = inboundLead.branch_id
+          ? adminsQuery.eq('branch_id', inboundLead.branch_id)
+          : adminsQuery.is('branch_id', null)
+        const { data: admins } = await adminsQuery
+          .in('role', ['admin', 'sales_manager']).eq('is_active', true).order('routing_priority', { ascending: true }) as {
+            data: Array<{ id: string; full_name: string }> | null
+          }
+        notificationIds = (admins || []).map(item => item.id)
+        if (!notificationIds.length) {
+          const { data: superadmins } = await admin.from('profiles').select('id, full_name')
+            .eq('organization_id', callLog.organization_id).eq('role', 'superadmin').eq('is_active', true).limit(1) as {
+              data: Array<{ id: string; full_name: string }> | null
+            }
+          notificationIds = (superadmins || []).map(item => item.id)
+        }
+        if (notificationIds[0]) callbackAgentId = notificationIds[0]
+        const { data: callbackProfile } = callbackAgentId ? await admin.from('profiles').select('full_name')
+          .eq('id', callbackAgentId).maybeSingle() as { data: { full_name: string } | null } : { data: null }
+        callbackAgentName = callbackProfile?.full_name || 'default-branch admin'
+      } else if (callbackAgentId) {
+        const { data: callbackProfile } = await admin.from('profiles').select('full_name').eq('id', callbackAgentId).maybeSingle() as { data: { full_name: string } | null }
+        callbackAgentName = callbackProfile?.full_name || 'assigned agent'
+      }
+
+      const leadName = inboundLead.full_name || 'Client'
+      const outcomeTitle = exhausted
+        ? 'Call Not Connected — No Agent Available (Admin Notified)'
+        : 'Call Not Connected — Agent No Answer'
+      const outcomeBody = exhausted
+        ? `No agent answered in any branch. Default-branch admin ${callbackAgentName} notified. Lead flagged Call Not Picked.`
+        : `Bridge call to agent ${callbackAgentName} was not answered within ${ringTimeoutSeconds ?? 30}s. Client ${leadName} was not connected. Action: Marked missed, Call Back follow-up created, no reassignment.`
+      const { error: outcomeActivityError } = await admin.from('lead_activities').insert({
+        lead_id: inboundLead.id, organization_id: callLog.organization_id, performed_by: callbackAgentId,
+        type: 'call', title: outcomeTitle, body: outcomeBody,
+        metadata: { call_id: callLog.id, outcome, attempts: (callLog.agent_attempts || 0) + 1, ring_timeout_seconds: ringTimeoutSeconds },
+      } as never)
+      if (outcomeActivityError) throw outcomeActivityError
+
+      const callbackAt = new Date(Date.now() + (exhausted ? 5 : 5) * 60 * 1000).toISOString()
+      const { error: callbackError } = await admin.from('followups').insert({
+        organization_id: callLog.organization_id, branch_id: inboundLead.branch_id, lead_id: inboundLead.id,
+        assigned_to: callbackAgentId, type: 'call', status: 'pending', due_at: callbackAt, lifecycle_id: null,
+        notes: exhausted ? `Call Back: caller ${inboundLead.phone || 'number unavailable'} was not reached after branch routing.` : `Call Back: inbound client call was not answered by ${callbackAgentName}; assigned to this agent only.`,
+      } as never)
+      if (callbackError) console.error('[ainvox-status] Could not create inbound Call Back follow-up:', callbackError)
+
+      if (notificationIds.length) {
+        const { error: notificationError } = await admin.from('notifications').insert(notificationIds.map(userId => ({
+          organization_id: callLog.organization_id, user_id: userId, type: 'call_missed', title: exhausted ? 'Inbound call needs admin attention' : 'Inbound call not picked',
+          body: `${leadName} (${inboundLead.phone || 'unknown number'}) called at ${timelineDate(eventAt)}. ${outcomeTitle}.`,
+          read: false, data: { lead_id: inboundLead.id, call_id: callLog.id, outcome },
+        })) as never)
+        if (notificationError) console.error('[ainvox-status] Could not notify inbound call recipients:', notificationError)
+      }
+      if (exhausted && inboundLead.phone) {
+        const { data: org } = await admin.from('organizations').select('settings').eq('id', callLog.organization_id).maybeSingle() as { data: { settings: Record<string, unknown> | null } | null }
+        const orgSettings = org?.settings || {}
+        const hasInboundActivity = false
+        void hasInboundActivity
+        await sendAfterHoursCallQueueTemplate(inboundLead.phone, leadName, 'as soon as an agent is available')
+        void orgSettings
+      }
+      return NextResponse.json({ success: true, outcome })
+    }
+
     if (status === 'failed') {
       update.status = 'failed'
+      update.notes = `${callLog.notes || ''} | outcome=call_failed`
       if (legStatusColumn) update[legStatusColumn] = 'failed'
       const { error: systemStatusError } = await updateCallWithTimestampFallback(update, (values) =>
         admin.from('calls').update(values as never).eq('id', callLog.id)
@@ -259,17 +450,21 @@ export async function POST(request: Request) {
         organization_id: callLog.organization_id,
         performed_by: callLog.agent_id,
         type: 'call',
-        title: isGatewayFailure ? 'Call System Error: Ainvox returned 502 Bad Gateway.' : 'Call System Error: Ainvox call failed.',
-        body: `${providerError || 'Ainvox reported a provider/system failure.'} No automatic retry was started. Ringing at: ${ringingAt ?? 'not received'}. Answered at: ${answeredAt ?? 'not received'}.`,
-        metadata: { call_id: callLog.id, leg, reason: isGatewayFailure ? 'ainvox_502' : 'provider_failure', error_code: providerErrorCode || null, ringing_at: ringingAt, answered_at: answeredAt },
+        title: 'Call Failed — Busy / Invalid Number',
+        body: `${providerError || 'Ainvox reported a provider or system failure.'} No automatic retry was started.${ringTimeoutSeconds !== null ? ` Ring time: ${ringTimeoutSeconds}s.` : ''}`,
+        metadata: { call_id: callLog.id, leg, outcome: 'call_failed', reason: isGatewayFailure ? 'ainvox_502' : 'provider_failure', error_code: providerErrorCode || null, ring_timeout_seconds: ringTimeoutSeconds },
       } as never)
       if (systemActivityError) throw systemActivityError
       return NextResponse.json({ success: true, systemError: true, retryScheduled: false })
     }
 
     if (failureReason && retryEligible && leg && attemptColumn) {
-      if (currentAttempts < 3) {
+      const nextAttemptNumber = currentAttempts + 1
+      const canRetry = nextAttemptNumber < 3
+      if (canRetry) {
         update[attemptColumn] = currentAttempts + 1
+        const clientOutcome = eventStatus === 'busy' ? 'client_busy' : 'client_no_answer'
+        update.notes = `${callLog.notes || ''} | outcome=${leg === 'client' ? clientOutcome : 'agent_no_answer'}; attempt=${nextAttemptNumber}`
         const { data: retryClaim, error: updateError } = await updateCallWithTimestampFallback(update, (values) => {
           let retryUpdate: any = admin.from('calls').update(values as never).eq('id', callLog.id).eq(attemptColumn, currentAttempts)
           retryUpdate = previousLegStatus === null
@@ -280,14 +475,36 @@ export async function POST(request: Request) {
         if (updateError) throw updateError
         if (!retryClaim) return NextResponse.json({ success: true, ignored: 'Retry already claimed.' })
 
+        if (leg === 'agent' && callLog.direction === 'outbound') {
+          const { data: missedLead } = await admin.from('leads').select('metadata')
+            .eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id).maybeSingle() as {
+              data: { metadata: Record<string, unknown> | null } | null
+            }
+          const { error: flagError } = await admin.from('leads').update({
+            metadata: markCallNotPicked(missedLead?.metadata ?? null, callLog.id, 'agent_no_answer_outbound'),
+          } as never).eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id)
+          if (flagError) console.error('[ainvox-status] Could not set Call Not Picked flag for outbound agent no-answer:', flagError)
+        }
+
+        const { data: outboundLead } = await admin.from('leads').select('full_name').eq('id', callLog.lead_id).maybeSingle() as { data: { full_name: string } | null }
+        const { data: outboundAgent } = callLog.agent_id ? await admin.from('profiles').select('full_name').eq('id', callLog.agent_id).maybeSingle() as { data: { full_name: string } | null } : { data: null }
+        const nextRetryAt = new Date(Date.now() + 15 * 60 * 1000)
+        const timelineTitle = eventStatus === 'busy'
+          ? 'Call Failed — Busy / Invalid Number'
+          : leg === 'client' ? 'Call Not Connected — Client No Answer' : `Call Not Connected — ${leg === 'agent' ? 'Agent' : 'Client'} No Answer`
+        const timelineBody = eventStatus === 'busy'
+          ? `Agent ${outboundAgent?.full_name || 'Agent'} could not connect with ${outboundLead?.full_name || 'Client'} because the line was busy or the number was invalid (attempt ${nextAttemptNumber}).`
+          : leg === 'client'
+          ? `Agent ${outboundAgent?.full_name || 'Agent'} called ${outboundLead?.full_name || 'Client'} — no answer after ${ringTimeoutSeconds ?? 30}s (attempt ${nextAttemptNumber}). Action: retry at ${timelineDate(nextRetryAt)}.`
+          : `Call leg ${leg} was not answered after ${ringTimeoutSeconds ?? 30}s (attempt ${nextAttemptNumber}). A retry is being prepared.`
         await admin.from('lead_activities').insert({
           lead_id: callLog.lead_id,
           organization_id: callLog.organization_id,
           performed_by: callLog.agent_id,
           type: 'call',
-          title: `Call Failed: ${leg} leg did not answer; retry ${currentAttempts + 1} of 3 scheduled.`,
-          body: `Status: ${eventStatus}. Ringing at: ${ringingAt ?? 'not received'}. Answered at: ${answeredAt ?? 'not received'}. Ring duration: ${ringTimeoutSeconds ?? 'unknown'} seconds.`,
-          metadata: { call_id: callLog.id, leg, status: eventStatus, ringing_at: ringingAt, answered_at: answeredAt, ring_timeout_seconds: ringTimeoutSeconds, retry: currentAttempts + 1 },
+          title: timelineTitle,
+          body: timelineBody,
+          metadata: { call_id: callLog.id, leg, outcome: leg === 'client' ? clientOutcome : 'agent_no_answer', status: eventStatus, ringing_at: ringingAt, answered_at: answeredAt, ring_timeout_seconds: ringTimeoutSeconds, retry: nextAttemptNumber, next_retry_at: nextRetryAt.toISOString() },
         } as never)
 
         after(async () => {
@@ -325,23 +542,15 @@ export async function POST(request: Request) {
             }
             const targetPhone = lead.phone
             if (!targetPhone) throw new Error(`No phone number is available for the ${leg} retry.`)
-
-            const { uuid: retryUuid } = await initiateAinvoxLegCall(targetPhone, 'client')
-            const retryingAgentLeg = String(leg) === 'agent'
-            const { error: insertError } = await admin.from('calls').insert({
-              organization_id: callLog.organization_id,
-              lead_id: callLog.lead_id,
-              agent_id: callLog.agent_id,
-              direction: 'outbound',
-              status: 'initiated',
-              ainvox_uuid: retryUuid,
-              agent_attempts: retryingAgentLeg ? currentAttempts + 1 : callLog.agent_attempts,
-              client_attempts: leg === 'client' ? currentAttempts + 1 : callLog.client_attempts,
-              agent_status: retryingAgentLeg ? 'initiated' : null,
-              client_status: leg === 'client' ? 'initiated' : null,
-              notes: `Automatic ${leg} retry ${currentAttempts + 1} of 3 for call ${callLog.id}.`,
-            } as never)
-            if (insertError) throw insertError
+            const rootCallId = callLog.notes?.match(/routing chain ([0-9a-f-]+)/i)?.[1] || callLog.id
+            const queued = await enqueueLead(lead.id, /queue priority 1(?:\.|;|$)/i.test(callLog.notes || ''), lead.organization_id, {
+              callAttempt: nextAttemptNumber,
+              retryChainId: rootCallId,
+              assignedAgentId: callLog.agent_id,
+              scheduledAt: nextRetryAt,
+              notifyAfterHours: true,
+            })
+            console.info(`[ainvox-status] Client no-answer retry queued for ${queued.scheduledAt}.`, { leadId: lead.id, retryChainId: rootCallId, attempt: nextAttemptNumber })
           } catch (retryError) {
             console.error(`Ainvox ${leg} retry failed for call ${callLog.id}:`, retryError)
             await admin.from('lead_activities').insert({
@@ -356,8 +565,12 @@ export async function POST(request: Request) {
           }
         })
       } else {
-        update.status = 'failed'
-        const failedUpdateValues = { ...update, status: 'failed' }
+        const terminalStatus = leg === 'client' && eventStatus === 'no-answer' ? 'no-answer' : 'failed'
+        update.status = terminalStatus
+        update[attemptColumn] = nextAttemptNumber
+        const terminalOutcome = leg === 'client' ? (eventStatus === 'busy' ? 'client_busy' : 'client_no_answer') : 'agent_no_answer'
+        update.notes = `${callLog.notes || ''} | outcome=${terminalOutcome}; max_attempts_reached`
+        const failedUpdateValues = { ...update, status: terminalStatus }
         const { data: failedCall, error: updateError } = await updateCallWithTimestampFallback(failedUpdateValues, (values) => {
           let failedUpdate: any = admin.from('calls').update(values as never)
             .eq('id', callLog.id).eq(attemptColumn, currentAttempts)
@@ -368,19 +581,43 @@ export async function POST(request: Request) {
         }) as { data: { id: string } | null; error: unknown }
         if (updateError) throw updateError
         if (!failedCall) return NextResponse.json({ success: true, ignored: 'Call status already updated.' })
-        update.status = 'failed'
-
-        const failureTitle = leg === 'agent'
-          ? 'Call Failed: Agent did not pick up after 3 attempts.'
-          : 'Call Failed: Client did not pick up after 3 attempts.'
+        update.status = terminalStatus
+        const failureTitle = leg === 'client' && eventStatus === 'no-answer'
+          ? 'Call Not Connected — Client No Answer'
+          : 'Call Failed — Busy / Invalid Number'
+        const { data: finalLead } = await admin.from('leads').select('full_name, phone, branch_id').eq('id', callLog.lead_id).maybeSingle() as { data: { full_name: string; phone: string | null; branch_id: string | null } | null }
+        const { data: finalAgent } = callLog.agent_id ? await admin.from('profiles').select('full_name').eq('id', callLog.agent_id).maybeSingle() as { data: { full_name: string } | null } : { data: null }
+        const finalAttempt = currentAttempts + 1
+        const { error: finalFollowupError } = await admin.from('followups').insert({
+          organization_id: callLog.organization_id, branch_id: callLog.branch_id, lead_id: callLog.lead_id,
+          assigned_to: callLog.agent_id, type: 'call', status: 'pending',
+          due_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+          notes: `Call Back: ${finalLead?.full_name || 'Client'} did not answer after ${finalAttempt} attempts. Review options: reschedule, send WhatsApp, or mark lost.`,
+        } as never)
+        if (finalFollowupError) console.error('[ainvox-status] Could not create final client Call Back follow-up:', finalFollowupError)
+        if (callLog.agent_id) {
+          const { error: notifyError } = await admin.from('notifications').insert({
+            organization_id: callLog.organization_id, user_id: callLog.agent_id, type: 'call_missed',
+            title: 'Client did not answer after retry limit',
+            body: `${finalLead?.full_name || 'Client'} did not answer after ${finalAttempt} attempts. A Call Back follow-up was created.`,
+            read: false, data: { lead_id: callLog.lead_id, call_id: callLog.id, outcome: 'client_no_answer', attempts: finalAttempt },
+          } as never)
+          if (notifyError) console.error('[ainvox-status] Could not notify agent of exhausted client retries:', notifyError)
+        }
+        if (finalLead?.phone) {
+          const sent = await sendAfterHoursCallQueueTemplate(finalLead.phone, finalLead.full_name || 'there', 'please reply to arrange a callback')
+          if (!sent.success) console.error('[ainvox-status] Final-attempt WhatsApp template failed:', sent.error)
+        }
         const { error: activityError } = await admin.from('lead_activities').insert({
           lead_id: callLog.lead_id,
           organization_id: callLog.organization_id,
           performed_by: callLog.agent_id,
           type: 'call',
           title: failureTitle,
-          body: `Final failure reason: ${eventStatus}. Ringing at: ${ringingAt ?? 'not received'}. Answered at: ${answeredAt ?? 'not received'}. Ring duration: ${ringTimeoutSeconds ?? 'unknown'} seconds.`,
-          metadata: { call_id: callLog.id, leg, reason: eventStatus, attempts: currentAttempts, ringing_at: ringingAt, answered_at: answeredAt, ring_timeout_seconds: ringTimeoutSeconds },
+          body: leg === 'client' && eventStatus !== 'busy'
+            ? `Agent ${finalAgent?.full_name || 'Agent'} called ${finalLead?.full_name || 'Client'} — no answer after ${ringTimeoutSeconds ?? 30}s (attempt ${finalAttempt}). Action: max attempts reached; Call Back follow-up and WhatsApp message sent.`
+            : leg === 'client' ? `Agent ${finalAgent?.full_name || 'Agent'} could not connect with ${finalLead?.full_name || 'Client'} after ${finalAttempt} attempts. Reason: busy or invalid number.` : `Call failed after ${finalAttempt} attempts. Reason: ${eventStatus}.`,
+          metadata: { call_id: callLog.id, leg, outcome: terminalOutcome, reason: eventStatus, attempts: finalAttempt, ringing_at: ringingAt, answered_at: answeredAt, ring_timeout_seconds: ringTimeoutSeconds },
         } as never)
         if (activityError) throw activityError
       }
@@ -403,6 +640,28 @@ export async function POST(request: Request) {
     }
 
     if (callLog.direction === 'inbound' && leg === 'agent' && status === 'answered' && callLog.agent_id) {
+      const { data: inboundLeadForAssignment, error: assignmentLookupError } = await admin.from('leads')
+        .select('assigned_to, branch_id').eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id).maybeSingle() as {
+          data: { assigned_to: string | null; branch_id: string | null } | null; error: unknown
+        }
+      if (assignmentLookupError) throw assignmentLookupError
+      if (inboundLeadForAssignment && (inboundLeadForAssignment.assigned_to !== callLog.agent_id || inboundLeadForAssignment.branch_id !== callLog.branch_id)) {
+        const { error: assignmentSaveError } = await admin.from('leads').update({
+          assigned_to: callLog.agent_id, assigned_at: new Date().toISOString(), branch_id: callLog.branch_id,
+        } as never).eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id)
+        if (assignmentSaveError) throw assignmentSaveError
+        const { data: assignedAgent } = await admin.from('profiles').select('full_name').eq('id', callLog.agent_id).maybeSingle() as { data: { full_name: string } | null }
+        const { data: targetBranch } = callLog.branch_id ? await admin.from('branches').select('name').eq('id', callLog.branch_id).maybeSingle() as { data: { name: string } | null } : { data: null }
+        const { error: assignmentActivityError } = await admin.from('lead_activities').insert({
+          lead_id: callLog.lead_id, organization_id: callLog.organization_id, performed_by: callLog.agent_id,
+          type: 'assignment', title: `Lead assigned to ${assignedAgent?.full_name || 'agent'}`,
+          body: callLog.notes?.includes('escalated to another branch')
+            ? `Inbound caller connected with ${assignedAgent?.full_name || 'agent'} in ${targetBranch?.name || 'the responding branch'} after default-branch escalation.`
+            : `Inbound caller connected with ${assignedAgent?.full_name || 'agent'}.`,
+          metadata: { call_id: callLog.id, agent_id: callLog.agent_id, branch_id: callLog.branch_id, outcome: callLog.notes?.includes('escalated to another branch') ? 'inbound_branch_escalation_connected' : 'inbound_assigned_agent_connected' },
+        } as never)
+        if (assignmentActivityError) console.error('[ainvox-status] Could not log inbound assignment:', assignmentActivityError)
+      }
       const { data: existingBridgeActivity, error: bridgeLookupError } = await admin.from('lead_activities')
         .select('id').eq('lead_id', callLog.lead_id)
         .eq('organization_id', callLog.organization_id)
@@ -428,8 +687,6 @@ export async function POST(request: Request) {
       }
     }
 
-    // Calls that are not tied to a scheduled follow-up have a null followup_id.
-    // Skip all follow-up lookups and updates for those calls.
     const followupId = callLog.followup_id
     if (followupId) {
       const { data: followup, error: followupLookupError } = await admin.from('followups')
@@ -438,7 +695,6 @@ export async function POST(request: Request) {
         .maybeSingle() as { data: { id: string; status: string; last_attempt_at: string | null } | null; error: unknown }
       if (followupLookupError) throw followupLookupError
 
-      // Ignore late callbacks from an earlier try if a more recent attempt has started.
       const isCurrentAttempt = followup?.status === 'pending' &&
         (!followup.last_attempt_at || new Date(followup.last_attempt_at).getTime() <= new Date(callLog.created_at).getTime())
       if (followup && isCurrentAttempt && (eventStatus === 'no-answer' || eventStatus === 'busy')) {
@@ -454,7 +710,7 @@ export async function POST(request: Request) {
     }
 
     if (effectiveStatus === 'completed') {
-      const callActivityTitle = callLog.direction === 'inbound' ? 'Call Completed' : 'Outbound Call Completed'
+      const callActivityTitle = 'Call Completed'
       const { data: existingActivity } = await admin
         .from('lead_activities')
         .select('id')
@@ -464,25 +720,44 @@ export async function POST(request: Request) {
         .eq('metadata->>call_id', callLog.id)
         .maybeSingle() as { data: { id: string } | null }
 
+      const { data: activityLead } = await admin.from('leads').select('full_name, metadata')
+        .eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id).maybeSingle() as {
+          data: { full_name: string; metadata: Record<string, unknown> | null } | null
+        }
+      const { data: activityAgent } = callLog.agent_id ? await admin.from('profiles').select('full_name')
+        .eq('id', callLog.agent_id).eq('organization_id', callLog.organization_id).maybeSingle() as { data: { full_name: string } | null } : { data: null }
+      const isConnected = callWasAnswered || answeredAt !== null
+      const ringText = isConnected ? (connectedRingSeconds === null ? '—' : String(connectedRingSeconds)) : (unansweredRingSeconds ?? callLog.ring_timeout_seconds ?? '—')
+      const clientName = activityLead?.full_name || 'Client'
+      const agentName = activityAgent?.full_name || 'Agent'
+      const activityBody = callLog.direction === 'outbound'
+        ? `Outbound call connected with ${clientName}. Duration: ${duration || 0}s · Ring time: ${ringText === '—' ? '—' : `${ringText}s`} · Agent: ${agentName}`
+        : `Inbound call connected with ${clientName}. Duration: ${duration || 0}s · Ring time: ${ringText === '—' ? '—' : `${ringText}s`} · Agent: ${agentName}`
+
       const activity = {
         lead_id: callLog.lead_id,
         organization_id: callLog.organization_id,
         performed_by: callLog.agent_id,
         type: 'call',
         title: callActivityTitle,
-        body: `Call duration: ${duration || 0} seconds. Ringing at: ${ringingAt ?? 'not received'}. Answered at: ${answeredAt ?? 'not received'}. Ring time: ${ringTimeoutSeconds ?? 'unknown'} seconds.`,
-        metadata: { call_id: callLog.id, ainvox_uuid: uuid, duration, recording_url: recordingUrl || null, ringing_at: ringingAt, answered_at: answeredAt, ring_timeout_seconds: ringTimeoutSeconds },
+        body: activityBody,
+        metadata: { call_id: callLog.id, outcome: 'completed', ainvox_uuid: uuid, duration, recording_url: recordingUrl || null, ringing_at: ringingAt, answered_at: answeredAt, ring_timeout_seconds: isConnected ? connectedRingSeconds : ringTimeoutSeconds },
       }
 
       const activityResult = existingActivity
         ? await admin.from('lead_activities').update(activity as never).eq('id', existingActivity.id)
         : await admin.from('lead_activities').insert(activity as never)
       if (activityResult.error) throw activityResult.error
+
+      if (isConnected && activityLead?.metadata?.call_not_picked === true) {
+        const { error: clearFlagError } = await admin.from('leads').update({
+          metadata: { ...activityLead.metadata, call_not_picked: false, call_not_picked_cleared_at: new Date().toISOString(), call_not_picked_cleared_by_call_id: callLog.id },
+        } as never).eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id)
+        if (clearFlagError) console.error('[ainvox-status] Could not clear Call Not Picked flag:', clearFlagError)
+      }
     }
 
-    // A later recording-status callback also triggers this job when recording
-    // arrives after the completed status event.
-    if (status === 'completed' && recordingUrl) {
+    if (recordingUrl) {
       after(async () => {
         try {
           const appUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '')
@@ -501,6 +776,8 @@ export async function POST(request: Request) {
           console.error('[ainvox-status] Failed to trigger AI processing:', jobError)
         }
       })
+    } else {
+      console.warn('[ainvox-status] recording_url is null; AI processing was not triggered for this webhook.', { callId: callLog.id, status })
     }
 
     return NextResponse.json({ success: true })

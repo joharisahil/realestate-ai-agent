@@ -22,7 +22,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const admin = createAdminClient()
-    const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString()
+    const now = new Date()
+    const cutoff = new Date(now.getTime() - 60 * 60 * 1000).toISOString()
     const { data: dueVisits, error: lookupError } = await (admin as any).from('followups')
       .select('id, lead_id, organization_id, assigned_to, due_at, notes')
       .eq('type', 'site_visit')
@@ -50,9 +51,24 @@ export async function GET(request: NextRequest) {
         if (visitorError) throw visitorError
         if (visitLog) { visited++; continue }
 
+        const { data: lead, error: leadError } = await admin.from('leads')
+          .select('assigned_to')
+          .eq('id', followup.lead_id)
+          .eq('organization_id', followup.organization_id)
+          .maybeSingle() as { data: { assigned_to: string | null } | null; error: unknown }
+        if (leadError) throw leadError
+
+        const visitDueAt = new Date(followup.due_at)
+        if (Number.isNaN(visitDueAt.getTime())) throw new Error(`Follow-up ${followup.id} has an invalid due_at.`)
+        const callbackAt = new Date(Math.max(now.getTime(), visitDueAt.getTime() + 60 * 60 * 1000))
+
         // Enqueue first: enqueueLead is idempotent for an already pending lead and
         // promotes an existing pending entry when isPriority is true.
-        await enqueueLead(followup.lead_id, true, followup.organization_id, { notifyAfterHours: false })
+        await enqueueLead(followup.lead_id, true, followup.organization_id, {
+          assignedAgentId: followup.assigned_to || lead?.assigned_to || null,
+          scheduledAt: callbackAt,
+          notifyAfterHours: false,
+        })
 
         // Conditional update makes overlapping cron invocations safe. Only the run
         // that changes pending -> missed records the activity.
@@ -70,12 +86,13 @@ export async function GET(request: NextRequest) {
           .select('id')
           .maybeSingle() as { data: { id: string } | null; error: unknown }
         if (updateError) {
+          const supabaseError = updateError as { code?: string; details?: string; hint?: string; message?: string }
           console.error('[Site Visit No-Show] Follow-up update failed:', {
             followupId: followup.id,
-            code: updateError.code,
-            details: updateError.details,
-            hint: updateError.hint,
-            message: updateError.message,
+            code: supabaseError.code,
+            details: supabaseError.details,
+            hint: supabaseError.hint,
+            message: supabaseError.message,
             error: updateError,
           })
           throw updateError

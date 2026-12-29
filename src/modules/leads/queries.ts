@@ -35,6 +35,7 @@ export interface LeadListItem {
   profiles: { full_name: string; avatar_url: string | null } | null
   aiReviewRequired: boolean
   inboundReviewRequired: boolean
+  callNotPicked: boolean
 }
 
 async function getOrganizationContext() {
@@ -175,6 +176,7 @@ export async function getLeadsWithFilters(filters: PaginatedLeadFilters = {}) {
   }
   const leads = pageData.leads.map(lead => ({
     ...lead,
+    callNotPicked: lead.metadata?.call_not_picked === true,
     inboundReviewRequired: lead.metadata?.source === 'inbound_call' &&
       lead.metadata?.requires_review === true && latestCallByLead.get(lead.id)?.ai_approved !== true,
     aiReviewRequired: latestCallByLead.get(lead.id)?.ai_approved === false &&

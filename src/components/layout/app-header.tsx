@@ -9,6 +9,7 @@ import { markNotificationReadAction, markAllNotificationsReadAction } from '@/mo
 import { formatDistanceToNow } from 'date-fns'
 import { AnimatePresence, motion } from 'framer-motion'
 import UserNav from '@/components/layout/user-nav'
+import PostCallWrapUpCenter from '@/components/calls/post-call-wrap-up-center'
 
 interface AppHeaderProps {
   userId: string
@@ -113,6 +114,7 @@ export default function AppHeader({ userId, userName, userEmail, orgName, avatar
       {/* Right: Notifications + Avatar */}
       <div className="flex items-center gap-3">
         {branchSwitcher}
+        <PostCallWrapUpCenter userId={userId} />
         {/* Notification bell container */}
         <div className="relative" ref={dropdownRef}>
           <button

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AlertCircle, Clock3, LoaderCircle, Phone, Radio, Search, Users } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 
-type LeadInfo = { id: string; full_name: string; phone: string | null; source: string; priority: string; assigned_to: string | null }
+type LeadInfo = { id: string; full_name: string; phone: string | null; source: string; priority: string; assigned_to: string | null; metadata?: Record<string, unknown> | null }
 type AgentInfo = { id: string; full_name: string; role?: string; is_available: boolean; is_active: boolean }
 type CallRow = {
   id: string; organization_id: string; lead_id: string; agent_id: string | null; status: string
@@ -47,6 +47,7 @@ function elapsedLabel(startAt: string, now: number) {
 }
 
 function statusClasses(status: string) {
+  if (status === 'no-answer') return 'bg-rose-50 text-rose-700 ring-rose-200'
   if (['answered', 'in-progress'].includes(status)) return 'bg-emerald-50 text-emerald-700 ring-emerald-200'
   if (status === 'ringing') return 'bg-amber-50 text-amber-700 ring-amber-200'
   return 'bg-blue-50 text-blue-700 ring-blue-200'
@@ -95,9 +96,9 @@ export default function CallBoardPage() {
         currentRole = String(assignedRole?.role_key || currentRole).trim().toLowerCase().replace(/[ -]+/g, '_')
       }
       const isScopedAgent = currentRole === 'sales_agent' || currentRole === 'field_executive'
-      let callsQuery = (supabase as any).from('calls').select('id, organization_id, lead_id, agent_id, status, direction, created_at, answered_at, duration, notes, leads:lead_id ( id, full_name, phone, source, priority, assigned_to ), profiles:agent_id ( id, full_name )')
-        .eq('organization_id', orgId).in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
-      let queueQuery = (supabase as any).from('call_queue').select('id, organization_id, lead_id, priority, status, scheduled_at, created_at, leads:lead_id ( id, full_name, phone, source, priority, assigned_to )')
+      let callsQuery = (supabase as any).from('calls').select('id, organization_id, lead_id, agent_id, status, direction, created_at, answered_at, duration, notes, leads:lead_id ( id, full_name, phone, source, priority, assigned_to, metadata ), profiles:agent_id ( id, full_name )')
+        .eq('organization_id', orgId).in('status', ['initiated', 'ringing', 'answered', 'in-progress', 'no-answer'])
+      let queueQuery = (supabase as any).from('call_queue').select('id, organization_id, lead_id, priority, status, scheduled_at, created_at, leads:lead_id ( id, full_name, phone, source, priority, assigned_to, metadata )')
         .eq('organization_id', orgId).eq('status', 'pending')
       if (isScopedAgent) {
         callsQuery = callsQuery.eq('leads.assigned_to', user.id)
@@ -157,7 +158,7 @@ export default function CallBoardPage() {
         }
         const row = payload.new
         if (!row?.id) return
-        if (!activeStatuses.has(row.status)) {
+        if (!activeStatuses.has(row.status) && row.status !== 'no-answer') {
           setCalls(rows => rows.filter(item => item.id !== row.id))
           return
         }
@@ -248,6 +249,8 @@ export default function CallBoardPage() {
     const query = search.trim().toLowerCase()
     return !query || [call.lead?.full_name, call.lead?.phone, call.agent?.full_name].some(value => value?.toLowerCase().includes(query))
   })
+  const activeVisibleCalls = visibleCalls.filter(call => ['initiated', 'ringing', 'answered', 'in-progress'].includes(call.status))
+  const visibleNotPickedCalls = visibleCalls.filter(call => call.status === 'no-answer' && call.lead?.metadata?.call_not_picked === true)
   const visibleQueue = queue.filter(item => {
     if (agentScoped && item.lead?.assigned_to !== currentUserId) return false
     if (agentFilter && item.lead?.assigned_to !== agentFilter) return false
@@ -281,12 +284,13 @@ export default function CallBoardPage() {
       {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
       {loading ? <div className="flex min-h-48 items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500"><LoaderCircle className="mr-2 h-4 w-4 animate-spin" />Loading call board…</div> : <>
         <section className="space-y-3">
-          <div className="flex items-center justify-between"><h2 className="text-base font-semibold text-slate-900">Live Calls</h2><span className="text-xs text-slate-500">{visibleCalls.length} active</span></div>
-          {visibleCalls.length ? <div className="grid gap-3 xl:grid-cols-2">{visibleCalls.map(call => <LiveCallCard key={call.id} call={call} now={now} />)}</div> : <EmptyState>There are no live calls matching these filters.</EmptyState>}
+          <div className="flex items-center justify-between"><h2 className="text-base font-semibold text-slate-900">Live Calls</h2><span className="text-xs text-slate-500">{activeVisibleCalls.length} active</span></div>
+          {activeVisibleCalls.length ? <div className="grid gap-3 xl:grid-cols-2">{activeVisibleCalls.map(call => <LiveCallCard key={call.id} call={call} now={now} />)}</div> : <EmptyState>There are no live calls matching these filters.</EmptyState>}
         </section>
+        {visibleNotPickedCalls.length > 0 && <section className="space-y-3"><div className="flex items-center justify-between"><h2 className="text-base font-semibold text-rose-800">Call Not Picked</h2><span className="text-xs text-rose-700">{visibleNotPickedCalls.length} need attention</span></div><div className="grid gap-3 xl:grid-cols-2">{visibleNotPickedCalls.map(call => <LiveCallCard key={call.id} call={call} now={now} />)}</div></section>}
         <section className="space-y-3">
           <div className="flex items-center justify-between"><h2 className="text-base font-semibold text-slate-900">Pending Queue</h2><span className="text-xs text-slate-500">{visibleQueue.length} pending</span></div>
-          {visibleQueue.length ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><ul className="divide-y divide-slate-100">{visibleQueue.map(item => <li key={item.id}><Link href={`/leads/${item.lead_id}/pre-call`} className="flex flex-wrap items-center gap-3 px-4 py-3 transition hover:bg-slate-50"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.priority === 1 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>{item.priority === 1 ? 'Priority' : 'Normal'}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-slate-900">{item.lead?.full_name ?? 'Lead'}</span><span className="mt-0.5 block text-xs text-slate-500">{item.lead?.phone ?? 'No phone'} · {sourceGroup(item.lead?.source) || item.lead?.source || 'Unknown source'}{!agentScoped && item.assignedAgentName ? ` · Assigned to ${item.assignedAgentName}` : ''}</span></span><span className="inline-flex items-center gap-1 text-xs text-slate-500"><Clock3 className="h-3.5 w-3.5" />{new Date(item.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></Link></li>)}</ul></div> : <EmptyState>The pending queue is empty for these filters.</EmptyState>}
+          {visibleQueue.length ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><ul className="divide-y divide-slate-100">{visibleQueue.map(item => <li key={item.id}><Link href={`/leads/${item.lead_id}/pre-call`} className="flex flex-wrap items-center gap-3 px-4 py-3 transition hover:bg-slate-50"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.priority === 1 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>{item.priority === 1 ? 'Priority' : 'Normal'}</span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-slate-900">{item.lead?.full_name ?? 'Lead'}{item.lead?.metadata?.call_not_picked === true && <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">Call Not Picked</span>}</span><span className="mt-0.5 block text-xs text-slate-500">{item.lead?.phone ?? 'No phone'} · {sourceGroup(item.lead?.source) || item.lead?.source || 'Unknown source'}{!agentScoped && item.assignedAgentName ? ` · Assigned to ${item.assignedAgentName}` : ''}</span></span><span className="inline-flex items-center gap-1 text-xs text-slate-500"><Clock3 className="h-3.5 w-3.5" />{new Date(item.scheduled_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></Link></li>)}</ul></div> : <EmptyState>The pending queue is empty for these filters.</EmptyState>}
         </section>
       </>}
     </div>
@@ -301,7 +305,7 @@ function StatusCard({ label, value, icon, color }: { label: string; value: numbe
 function LiveCallCard({ call, now }: { call: CallRow; now: number }) {
   const timerStart = ['answered', 'in-progress'].includes(call.status) ? call.answered_at || call.created_at : call.created_at
   return <Link href={`/leads/${call.lead_id}/pre-call`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-blue-200 hover:shadow-md">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{call.lead?.full_name ?? 'Lead'}</p><p className="mt-1 text-xs text-slate-500">{call.lead?.phone ?? 'No phone'} · {call.agent?.full_name ?? 'Agent not assigned'}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${statusClasses(call.status)}`}>{call.status}</span></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{call.lead?.full_name ?? 'Lead'}</p>{call.lead?.metadata?.call_not_picked === true && <span className="mt-1 inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">Call Not Picked</span>}<p className="mt-1 text-xs text-slate-500">{call.lead?.phone ?? 'No phone'} · {call.agent?.full_name ?? 'Agent not assigned'}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ring-1 ring-inset ${statusClasses(call.status)}`}>{call.status}</span></div>
     <div className="mt-4 flex flex-wrap items-center gap-2 text-xs"><span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 font-mono font-semibold text-slate-800"><Clock3 className="h-3.5 w-3.5 text-slate-400" />{elapsedLabel(timerStart, now)}</span><span className={`rounded-full px-2.5 py-1 font-medium ${isPriorityCall(call) ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>{isPriorityCall(call) ? 'Priority queue' : 'Normal queue'}</span><span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium capitalize text-blue-700">{sourceGroup(call.lead?.source, call.direction) || call.lead?.source || call.direction}</span><span className="ml-auto capitalize text-slate-400">{call.direction}</span></div>
   </Link>
 }

@@ -133,7 +133,7 @@ export async function analyzeCallTranscriptWithGroq(transcript: string): Promise
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'llama-3.3-70b',
+        model: 'openai/gpt-oss-20b',
         messages: [
           { role: 'system', content: ANALYSIS_PROMPT.split('Transcript:\n')[0] },
           { role: 'user', content: `Transcript:\n${transcript}` },

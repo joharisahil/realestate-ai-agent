@@ -66,12 +66,20 @@ export default function PendingActionsResolver({
   actions,
   callBrief,
   children,
+  openToken,
+  hideBanner = false,
+  onContinue,
+  onClose,
 }: {
   leadId: string
   leadStatus: string
   actions: PendingAction[]
   callBrief: CallBrief
   children: ReactNode
+  openToken?: number
+  hideBanner?: boolean
+  onContinue?: (acknowledgedIds: string[]) => void
+  onClose?: () => void
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -99,6 +107,12 @@ export default function PendingActionsResolver({
         : []
     )))
   }, [actions])
+
+  useEffect(() => {
+    if (openToken === undefined || openToken === 0) return
+    setError('')
+    setOpen(true)
+  }, [openToken])
 
   function openResolver() {
     setError('')
@@ -244,6 +258,7 @@ export default function PendingActionsResolver({
   function proceed() {
     if (unresolved.length) return
     setOpen(false)
+    onContinue?.(acknowledged)
     router.refresh()
     const action = nextAction.current
     nextAction.current = null
@@ -252,7 +267,7 @@ export default function PendingActionsResolver({
 
   return <ResolverContext.Provider value={{ guard }}>
     <div>
-      {actions.length > 0 && <div className="mb-5 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+      {!hideBanner && actions.length > 0 && <div className="mb-5 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between">
         <p className="flex items-start gap-2 text-sm font-medium"><BellRing className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />You have {actions.length} pending {actions.length === 1 ? 'action' : 'actions'} for this client.</p>
         <button type="button" onClick={openResolver} className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-amber-700 px-3 text-sm font-semibold text-white hover:bg-amber-800">Resolve Now</button>
       </div>}
@@ -274,7 +289,7 @@ export default function PendingActionsResolver({
 
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={() => { setOpen(false); onClose?.() }}
             aria-label="Close pending actions"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
           >
