@@ -19,6 +19,11 @@ export const createLeadSchema = z.object({
   is_referral: z.boolean().optional().default(false),
   referred_by_name: z.string().max(100).optional().or(z.literal('')),
   referred_by_relation: z.enum(['friend', 'family', 'colleague', 'other']).optional().or(z.literal('')),
+  referred_by_lead_id: z.string().uuid().optional().or(z.literal('')),
+  referred_by_phone: z.string().max(30).optional().or(z.literal('')),
+  referred_by_branch_id: z.string().uuid().optional().or(z.literal('')),
+  referred_by_branch_name: z.string().max(120).optional().or(z.literal('')),
+  referred_by_is_crm: z.boolean().optional(),
   status: z.enum([
     'new', 'contacted', 'interested', 'site_visit_scheduled',
     'site_visit_done', 'negotiation', 'converted', 'lost', 'junk',

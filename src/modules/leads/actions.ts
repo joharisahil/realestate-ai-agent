@@ -87,6 +87,106 @@ async function getContext() {
   return { supabase, user, profile: { ...profile, role: assignedRole?.role_key || profile.role }, branchId }
 }
 
+export type ReferrerLeadSearchResult = {
+  id: string
+  full_name: string
+  phone: string | null
+  branch_id: string | null
+  branch_name: string | null
+}
+
+function normalizeReferrerPhone(value: string) {
+  return value.replace(/\D/g, '')
+}
+
+function escapeIlike(value: string) {
+  return value.replace(/[\\%_,()]/g, ' ')
+}
+
+/** Searches CRM-wide within the caller's organization, bypassing branch-only RLS safely. */
+export async function searchReferrerLeads(query: string, excludeLeadId?: string): Promise<ReferrerLeadSearchResult[]> {
+  const ctx = await getContext()
+  if (!ctx) return []
+  const trimmed = query.trim()
+  if (trimmed.length < 2) return []
+
+  const safeText = escapeIlike(trimmed).replace(/\s+/g, ' ').trim()
+  const digits = normalizeReferrerPhone(trimmed)
+  const patterns = [`full_name.ilike.%${safeText}%`]
+  if (digits.length >= 2) {
+    const digitPattern = digits.split('').join('%')
+    patterns.push(`phone.ilike.%${digitPattern}%`, `alternate_phone.ilike.%${digitPattern}%`)
+  }
+  if (trimmed.includes('+') || /\s/.test(trimmed)) {
+    patterns.push(`phone.ilike.%${safeText}%`, `alternate_phone.ilike.%${safeText}%`)
+  }
+
+  // The service-role client bypasses branch-scoped RLS. Every query is still
+  // explicitly constrained to the authenticated user's organization.
+  const admin = createAdminClient() as any
+  const { data, error } = await admin.from('leads')
+    .select('id, full_name, phone, alternate_phone, branch_id, updated_at')
+    .eq('organization_id', ctx.profile.organization_id)
+    .or(patterns.join(','))
+    .order('updated_at', { ascending: false })
+    .limit(100) as {
+      data: Array<{
+        id: string; full_name: string; phone: string | null; alternate_phone: string | null
+        branch_id: string | null; updated_at: string | null
+      }> | null
+      error: unknown
+    }
+  if (error) {
+    console.error('Could not search CRM referrers:', error)
+    return []
+  }
+
+  const branchIds = Array.from(new Set((data || []).map(item => item.branch_id).filter((id): id is string => Boolean(id))))
+  const branchNameById = new Map<string, string>()
+  if (branchIds.length) {
+    const { data: branches, error: branchesError } = await admin.from('branches').select('id, name')
+      .eq('organization_id', ctx.profile.organization_id).in('id', branchIds) as {
+        data: Array<{ id: string; name: string }> | null; error: unknown
+      }
+    if (branchesError) console.error('Could not load branch names for CRM referrers:', branchesError)
+    for (const branch of branches || []) branchNameById.set(branch.id, branch.name)
+  }
+
+  const normalizedQuery = digits
+  const nameQuery = trimmed.toLocaleLowerCase()
+  const results = (data || []).filter(item => {
+    if (item.id === excludeLeadId) return false
+    if (!normalizedQuery) return item.full_name.toLocaleLowerCase().includes(nameQuery)
+    return item.full_name.toLocaleLowerCase().includes(nameQuery) ||
+      normalizeReferrerPhone(item.phone || '').includes(normalizedQuery) ||
+      normalizeReferrerPhone(item.alternate_phone || '').includes(normalizedQuery)
+  }).map(item => {
+    const normalizedPhone = normalizeReferrerPhone(item.phone || '')
+    const normalizedAlternate = normalizeReferrerPhone(item.alternate_phone || '')
+    const exactPhone = Boolean(normalizedQuery && (normalizedPhone === normalizedQuery || normalizedAlternate === normalizedQuery))
+    const normalizedName = item.full_name.toLocaleLowerCase()
+    const namePrefix = normalizedName.startsWith(nameQuery)
+    return {
+      result: {
+        id: item.id,
+        full_name: item.full_name,
+        phone: item.phone,
+        branch_id: item.branch_id,
+        branch_name: item.branch_id ? branchNameById.get(item.branch_id) || null : null,
+      } satisfies ReferrerLeadSearchResult,
+      exactPhone,
+      namePrefix,
+      updatedAt: item.updated_at ? new Date(item.updated_at).getTime() : 0,
+    }
+  })
+
+  return results
+    .sort((left, right) => Number(right.exactPhone) - Number(left.exactPhone) ||
+      Number(right.namePrefix) - Number(left.namePrefix) || right.updatedAt - left.updatedAt)
+    .slice(0, 10)
+    .map(item => item.result)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 import { LeadAssignmentService } from '@/services/lead-assignment.service'
 
@@ -1094,14 +1194,58 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
 
   const { profile } = ctx
   const data = parsed.data
+  let referralFields: {
+    referredByName: string | null
+    referredByRelation: string | null
+    metadata: Record<string, unknown>
+  } = { referredByName: null, referredByRelation: null, metadata: {} }
+  if (data.is_referral) {
+    type SelectedReferrer = { id: string; full_name: string; phone: string | null; branch_id: string | null }
+    let selectedReferrer: SelectedReferrer | null = null
+    if (data.referred_by_lead_id) {
+      const { data: referrer, error: referrerError } = await (createAdminClient() as any).from('leads')
+        .select('id, full_name, phone, branch_id')
+        .eq('id', data.referred_by_lead_id)
+        .eq('organization_id', profile.organization_id)
+        .maybeSingle() as { data: SelectedReferrer | null; error: unknown }
+      if (referrerError) return { success: false, error: 'Could not verify the selected CRM referrer.' }
+      if (!referrer) return { success: false, error: 'The selected CRM referrer is no longer available.' }
+      selectedReferrer = referrer
+    }
+    let branchName: string | null = null
+    if (selectedReferrer?.branch_id) {
+      const { data: branch } = await (createAdminClient() as any).from('branches').select('name')
+        .eq('id', selectedReferrer.branch_id).eq('organization_id', profile.organization_id).maybeSingle() as {
+          data: { name: string } | null
+        }
+      branchName = branch?.name || null
+    }
+    referralFields = {
+      referredByName: selectedReferrer?.full_name || data.referred_by_name?.trim() || null,
+      referredByRelation: data.referred_by_relation || null,
+      metadata: selectedReferrer ? {
+        referred_by_lead_id: selectedReferrer.id,
+        referred_by_phone: selectedReferrer.phone,
+        referred_by_branch_id: selectedReferrer.branch_id,
+        referred_by_branch_name: branchName,
+        referred_by_is_crm: true,
+      } : {
+        referred_by_lead_id: null,
+        referred_by_phone: null,
+        referred_by_branch_id: null,
+        referred_by_branch_name: null,
+        referred_by_is_crm: false,
+      },
+    }
+  }
 
   const { data: existingLead, error: duplicateLookupError } = await ctx.supabase.from('leads')
-    .select('id, full_name, phone, interested_in, budget_min, budget_max, location_preference, status')
+    .select('id, full_name, phone, interested_in, budget_min, budget_max, location_preference, status, metadata')
     .eq('organization_id', profile.organization_id)
     .eq('phone', data.phone)
     .order('created_at', { ascending: true })
     .limit(1)
-    .maybeSingle() as { data: { id: string; full_name: string; phone: string; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; status: string } | null; error: unknown }
+    .maybeSingle() as { data: { id: string; full_name: string; phone: string; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; status: string; metadata: Record<string, unknown> | null } | null; error: unknown }
 
   if (duplicateLookupError) return { success: false, error: 'Could not check for an existing lead. Please try again.' }
   if (existingLead) {
@@ -1123,6 +1267,11 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
       budget_max: newRequirements.budget_max,
       location_preference: newRequirements.location_preference,
       status: nextStatus,
+      ...(data.is_referral ? {
+        referred_by_name: referralFields.referredByName,
+        referred_by_relation: referralFields.referredByRelation,
+        metadata: { ...(existingLead.metadata || {}), ...referralFields.metadata },
+      } : {}),
     } as never).eq('id', existingLead.id).eq('organization_id', profile.organization_id)
     if (updateError) return { success: false, error: 'Could not update the existing lead.' }
 
@@ -1140,7 +1289,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
       type: 'note',
       title: 'Returning Customer',
       body: `Customer returned via ${source}. Previous requirements: ${JSON.stringify(oldRequirements)}. New requirements: ${JSON.stringify(newRequirements)}.`,
-      metadata: { source, previous_requirements: oldRequirements, new_requirements: newRequirements },
+      metadata: { source, previous_requirements: oldRequirements, new_requirements: newRequirements, ...(data.is_referral ? referralFields.metadata : {}) },
     } as never)
     if (activityError) console.error('Returning customer updated, but activity logging failed:', activityError)
     try {
@@ -1164,8 +1313,8 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     email: data.email || null,
     alternate_phone: data.alternate_phone || null,
     source: data.is_referral ? 'referral' : data.source,
-    referred_by_name: data.is_referral ? data.referred_by_name || null : null,
-    referred_by_relation: data.is_referral ? data.referred_by_relation || null : null,
+    referred_by_name: referralFields.referredByName,
+    referred_by_relation: referralFields.referredByRelation,
     status: data.status,
     priority: data.priority,
     interested_in: data.interested_in || null,
@@ -1203,7 +1352,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     type: 'note',
     title: 'Lead created',
     body: data.notes || null,
-    metadata: { source: data.is_referral ? 'referral' : data.source, assigned_to: assignedTo },
+    metadata: { source: data.is_referral ? 'referral' : data.source, assigned_to: assignedTo, ...referralFields.metadata },
   } as never)
 
   revalidatePath('/leads')

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useRouter } from 'next/navigation'
@@ -9,7 +9,7 @@ import {
   User, Phone, Mail, MapPin, IndianRupee,
   X, Loader2, ChevronDown, CheckCircle2,
 } from 'lucide-react'
-import { createLeadAction } from '@/modules/leads/actions'
+import { createLeadAction, searchReferrerLeads, type ReferrerLeadSearchResult } from '@/modules/leads/actions'
 import { createLeadSchema, type CreateLeadInput } from '@/modules/leads/schemas'
 import { cn } from '@/lib/utils'
 
@@ -41,6 +41,12 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
   const [serverError, setServerError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [existingLeadFound, setExistingLeadFound] = useState(false)
+  const [referrerQuery, setReferrerQuery] = useState('')
+  const [referrerMatches, setReferrerMatches] = useState<ReferrerLeadSearchResult[]>([])
+  const [selectedReferrer, setSelectedReferrer] = useState<ReferrerLeadSearchResult | null>(null)
+  const [referrerLoading, setReferrerLoading] = useState(false)
+  const [referrerOpen, setReferrerOpen] = useState(false)
+  const [activeReferrerIndex, setActiveReferrerIndex] = useState(-1)
 
   const {
     register,
@@ -60,6 +66,88 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
     },
   })
   const isReferral = watch('is_referral')
+
+  useEffect(() => {
+    if (!isReferral) {
+      setReferrerQuery('')
+      setReferrerMatches([])
+      setSelectedReferrer(null)
+      setReferrerOpen(false)
+      setActiveReferrerIndex(-1)
+      setValue('referred_by_name', '')
+      setValue('referred_by_relation', '')
+      setValue('referred_by_lead_id', '')
+      setValue('referred_by_phone', '')
+      setValue('referred_by_branch_id', '')
+      setValue('referred_by_branch_name', '')
+      setValue('referred_by_is_crm', undefined)
+    }
+  }, [isReferral, setValue])
+
+  useEffect(() => {
+    if (!isReferral || selectedReferrer || referrerQuery.trim().length < 2) {
+      setReferrerMatches([])
+      setReferrerLoading(false)
+      return
+    }
+    const timer = window.setTimeout(async () => {
+      setReferrerLoading(true)
+      try {
+        const results = await searchReferrerLeads(referrerQuery.trim())
+        setReferrerMatches(results)
+        setActiveReferrerIndex(results.length ? 0 : -1)
+        setReferrerOpen(true)
+      } finally {
+        setReferrerLoading(false)
+      }
+    }, 275)
+    return () => window.clearTimeout(timer)
+  }, [isReferral, referrerQuery, selectedReferrer])
+
+  function selectReferrer(referrer: ReferrerLeadSearchResult) {
+    setSelectedReferrer(referrer)
+    setReferrerQuery(referrer.full_name)
+    setReferrerOpen(false)
+    setReferrerMatches([])
+    setValue('referred_by_name', referrer.full_name, { shouldDirty: true })
+    setValue('referred_by_lead_id', referrer.id, { shouldDirty: true })
+    setValue('referred_by_phone', referrer.phone || '', { shouldDirty: true })
+    setValue('referred_by_branch_id', referrer.branch_id || '', { shouldDirty: true })
+    setValue('referred_by_branch_name', referrer.branch_name || '', { shouldDirty: true })
+    setValue('referred_by_is_crm', true, { shouldDirty: true })
+  }
+
+  function clearSelectedReferrer() {
+    setSelectedReferrer(null)
+    setReferrerQuery('')
+    setReferrerOpen(false)
+    setValue('referred_by_name', '', { shouldDirty: true })
+    setValue('referred_by_lead_id', '', { shouldDirty: true })
+    setValue('referred_by_phone', '', { shouldDirty: true })
+    setValue('referred_by_branch_id', '', { shouldDirty: true })
+    setValue('referred_by_branch_name', '', { shouldDirty: true })
+    setValue('referred_by_is_crm', false, { shouldDirty: true })
+  }
+
+  function handleReferrerKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') {
+      setReferrerOpen(false)
+      setActiveReferrerIndex(-1)
+      return
+    }
+    if (event.key === 'ArrowDown' && referrerMatches.length) {
+      event.preventDefault()
+      setReferrerOpen(true)
+      setActiveReferrerIndex(index => (index + 1) % referrerMatches.length)
+    } else if (event.key === 'ArrowUp' && referrerMatches.length) {
+      event.preventDefault()
+      setReferrerOpen(true)
+      setActiveReferrerIndex(index => index <= 0 ? referrerMatches.length - 1 : index - 1)
+    } else if (event.key === 'Enter' && referrerOpen && activeReferrerIndex >= 0 && referrerMatches[activeReferrerIndex]) {
+      event.preventDefault()
+      selectReferrer(referrerMatches[activeReferrerIndex])
+    }
+  }
 
   const onSubmit = async (data: CreateLeadInput) => {
     setServerError(null)
@@ -188,7 +276,10 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
             type="checkbox"
             className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
             {...register('is_referral', {
-              onChange: event => setValue('source', event.target.checked ? 'referral' : 'manual'),
+              onChange: event => {
+                setValue('source', event.target.checked ? 'referral' : 'manual')
+                if (!event.target.checked) clearSelectedReferrer()
+              },
             })}
           />
           <div className="min-w-0 flex-1">
@@ -196,10 +287,70 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
             <p className="mt-0.5 text-xs text-slate-500">Add who referred this lead and their relationship.</p>
             {isReferral && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <label htmlFor="referred_by_name" className="space-y-1.5 text-sm font-medium text-slate-700">
-                  Referred By
-                  <input id="referred_by_name" type="text" placeholder="Referrer name" className="input-field" {...register('referred_by_name')} />
-                </label>
+                <div className="relative space-y-1.5 text-sm font-medium text-slate-700">
+                  <label htmlFor="referred_by_name">Referred By</label>
+                  {selectedReferrer ? (
+                    <div className="flex min-h-11 flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2" aria-live="polite">
+                      <span className="font-semibold text-slate-900">{selectedReferrer.full_name}</span>
+                      {selectedReferrer.phone && <span className="text-xs text-slate-600">{selectedReferrer.phone}</span>}
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-blue-700">{selectedReferrer.branch_name || 'No branch'}</span>
+                      <button type="button" aria-label="Clear selected referrer" onClick={clearSelectedReferrer} className="ml-auto rounded p-1 text-slate-500 hover:bg-blue-100 hover:text-slate-800"><X className="h-4 w-4" /></button>
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <input
+                        id="referred_by_name"
+                        type="text"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={referrerOpen && referrerMatches.length > 0}
+                        aria-controls="referrer-lead-options"
+                        aria-activedescendant={referrerOpen && activeReferrerIndex >= 0 ? `referrer-option-${activeReferrerIndex}` : undefined}
+                        autoComplete="off"
+                        placeholder="Search client by name or phone"
+                        className="input-field pr-10"
+                        value={referrerQuery}
+                        onFocus={() => { if (referrerMatches.length) setReferrerOpen(true) }}
+                        onKeyDown={handleReferrerKeyDown}
+                        onChange={event => {
+                          const value = event.target.value
+                          setReferrerQuery(value)
+                          setReferrerOpen(value.trim().length >= 2)
+                          setActiveReferrerIndex(-1)
+                          setValue('referred_by_name', value, { shouldDirty: true })
+                          setValue('referred_by_lead_id', '', { shouldDirty: true })
+                          setValue('referred_by_phone', '', { shouldDirty: true })
+                          setValue('referred_by_branch_id', '', { shouldDirty: true })
+                          setValue('referred_by_branch_name', '', { shouldDirty: true })
+                          setValue('referred_by_is_crm', false, { shouldDirty: true })
+                        }}
+                        onBlur={() => window.setTimeout(() => setReferrerOpen(false), 120)}
+                      />
+                      {referrerLoading && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-blue-600" aria-label="Searching referrers" />}
+                      {referrerOpen && referrerQuery.trim().length >= 2 && !referrerLoading && (
+                        <div className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl" role="listbox" id="referrer-lead-options">
+                          {referrerMatches.length ? referrerMatches.map((item, index) => (
+                            <button
+                              type="button"
+                              key={item.id}
+                              id={`referrer-option-${index}`}
+                              role="option"
+                              aria-selected={index === activeReferrerIndex}
+                              onMouseEnter={() => setActiveReferrerIndex(index)}
+                              onMouseDown={event => event.preventDefault()}
+                              onClick={() => selectReferrer(item)}
+                              className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left ${index === activeReferrerIndex ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
+                            >
+                              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-slate-900">{item.full_name}</span><span className="mt-0.5 block text-xs text-slate-500">{item.phone || 'No phone'}</span></span>
+                              <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[10px] font-medium text-slate-600">{item.branch_name || 'No branch'}</span>
+                            </button>
+                          )) : <p className="px-3 py-2 text-xs text-slate-500">No CRM client found — will be saved as external referrer</p>}
+                        </div>
+                      )}
+                      {referrerQuery.trim().length >= 2 && !referrerLoading && !referrerMatches.length && !referrerOpen && <p className="mt-1 text-xs text-slate-500">No CRM client found — will be saved as external referrer</p>}
+                    </div>
+                  )}
+                </div>
                 <label htmlFor="referred_by_relation" className="space-y-1.5 text-sm font-medium text-slate-700">
                   Relationship
                   <select id="referred_by_relation" className="input-field" {...register('referred_by_relation')}>
