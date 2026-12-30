@@ -9,6 +9,7 @@ import {
   getPostCallWrapUpDetailsAction,
   getWrapUpPendingActionsAction,
   getWrapUpPropertiesAction,
+  scheduleInvalidNumberFollowupAction,
   savePostCallWrapUpAction,
   skipPostCallWrapUpAction,
   type PostCallWrapUp,
@@ -78,6 +79,9 @@ function normalizeForCompare(value: unknown, key = ''): unknown {
 function sameRequirements(a: Record<string, unknown>, b: Record<string, unknown>) {
   return JSON.stringify(normalizeForCompare(a)) === JSON.stringify(normalizeForCompare(b))
 }
+function toLocalDateTimeInput(date: Date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
 
 export default function PostCallWrapUpModal({ callId, onFinish }: { callId: string; onFinish: () => void }) {
   const router = useRouter()
@@ -100,6 +104,7 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
   const [budgetMin, setBudgetMin] = useState('')
   const [budgetMax, setBudgetMax] = useState('')
   const [leadStatus, setLeadStatus] = useState('new')
+  const [retryDueAt, setRetryDueAt] = useState(() => toLocalDateTimeInput(new Date(Date.now() + 15 * 60 * 1000)))
   const [initialized, setInitialized] = useState(false)
   const [reviewInitialized, setReviewInitialized] = useState(false)
   const [finished, setFinished] = useState(false)
@@ -211,13 +216,18 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
 
   useEffect(() => {
     if (!call || propertiesLoaded || propertiesError) return
+    const outcome = String(call.ai_insights?.outcome || '')
+    if (['invalid_number', 'client_unreachable'].includes(outcome)) return
     if (call.ai_insights || call.requirements_override) void loadMatches(requirementsFrom(call))
   }, [call, propertiesLoaded, propertiesError, loadMatches])
 
   const insights = call?.ai_insights || null
+  const invalidOutcome = String(insights?.outcome || '')
+  const invalidClientCall = ['invalid_number', 'client_unreachable'].includes(invalidOutcome)
+  const ainvoxReason = readString(insights?.ainvox_reason, readString(insights?.ainvox_status, 'Client leg could not connect.'))
   const blockedActions = pendingActions.filter(action => !acknowledgedIds.includes(action.id))
   const gateClear = !pendingLoading && !pendingError && blockedActions.length === 0
-  const canApprove = approved || insights !== null
+  const canApprove = !invalidClientCall && (approved || insights !== null)
 
   function snapshotRequirements() {
     return {
@@ -304,6 +314,26 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
     onFinish()
   }
 
+  async function scheduleInvalidRetry() {
+    if (!call || !invalidClientCall || saving || !gateClear) return
+    setSaving(true)
+    setError('')
+    try {
+      const result = await scheduleInvalidNumberFollowupAction(callId, retryDueAt)
+      if (!result.success) {
+        setError(result.error)
+        return
+      }
+      setFinished(true)
+      onFinish()
+      setNotice(result.message || 'Call Back follow-up scheduled.')
+    } catch (scheduleError) {
+      setError(scheduleError instanceof Error ? scheduleError.message : 'Could not schedule the callback.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function sendSelectedProperties() {
     if (!call || sending || saving || !gateClear) return
     if (!selectedPropertyIds.length) {
@@ -370,7 +400,9 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
         <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[1.15fr_.85fr] sm:p-5">
           <div className="space-y-4">
             {loadError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</p>}
-            {call?.recording_url && <section className="rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="mb-2 text-sm font-semibold text-slate-800">Call recording</h3><audio controls preload="none" className="w-full"><source src={call.recording_url} />Your browser does not support audio playback.</audio></section>}
+            {invalidClientCall && <section className="rounded-xl border-2 border-rose-300 bg-rose-50 p-4" role="alert"><h3 className="text-sm font-bold text-rose-900">Call Not Connected — Invalid / Unreachable Client Number</h3><p className="mt-1 text-sm text-rose-800">Client number: {call?.lead?.phone || 'Unavailable'}</p><p className="mt-1 text-xs text-rose-700">Ainvox reason: {ainvoxReason}</p></section>}
+            {invalidClientCall && <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">No conversation recorded (client leg failed).</p>}
+            {!invalidClientCall && call?.recording_url && <section className="rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="mb-2 text-sm font-semibold text-slate-800">Call recording</h3><audio controls preload="none" className="w-full"><source src={call.recording_url} />Your browser does not support audio playback.</audio></section>}
 
             <section className="rounded-xl border border-slate-200 bg-white p-4">
               <h3 className="text-sm font-semibold text-slate-900">Lead details</h3>
@@ -380,7 +412,7 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
               </div>
             </section>
 
-            <section className={`rounded-xl border p-4 ${approved ? 'border-emerald-200 bg-emerald-50/50' : 'border-amber-200 bg-white'}`}>
+            {!invalidClientCall && <section className={`rounded-xl border p-4 ${approved ? 'border-emerald-200 bg-emerald-50/50' : 'border-amber-200 bg-white'}`}>
               <div className="flex items-start justify-between gap-3">
                 <div><h3 className="text-sm font-semibold text-slate-900">{approved ? 'AI analysis approved' : 'AI analysis pending review'}</h3><p className="mt-1 text-xs text-slate-500">{approved ? 'Approved requirements are shown read-only.' : 'Verify the extracted requirements and lead status.'}</p></div>
                 {approved && <CheckCircle2 className="h-5 w-5 text-emerald-600" />}
@@ -397,9 +429,9 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
                   </div>
                 </>
               )}
-            </section>
+            </section>}
 
-            <section ref={propertiesRef} className={`scroll-mt-5 rounded-xl border bg-white p-4 transition-shadow ${highlightProperties ? 'border-amber-400 shadow-lg ring-2 ring-amber-200' : 'border-slate-200'}`}>
+            {!invalidClientCall && <section ref={propertiesRef} className={`scroll-mt-5 rounded-xl border bg-white p-4 transition-shadow ${highlightProperties ? 'border-amber-400 shadow-lg ring-2 ring-amber-200' : 'border-slate-200'}`}>
               <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold text-slate-900">Properties</h3><p className="mt-1 text-xs text-slate-500">Matches use the current form requirements.</p></div><button type="button" disabled={refreshingMatches || !call} onClick={() => void loadMatches(currentRequirements, true)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${refreshingMatches ? 'animate-spin' : ''}`} />Refresh matches</button></div>
               {propertiesError && <p role="alert" className="mt-3 text-xs text-red-700">{propertiesError}</p>}
               {refreshingMatches && !propertyLists.topMatches.length && !propertyLists.otherProperties.length && <p className="mt-3 text-xs text-slate-500">Loading available properties…</p>}
@@ -408,7 +440,7 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
                 <div><h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Other Available Properties</h4>{propertyLists.otherProperties.length ? <div className="space-y-2">{propertyLists.otherProperties.map(propertyCard)}</div> : <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">No other available properties.</p>}</div>
               </div>
               <button type="button" disabled={sending || saving || !gateClear || !canApprove} onClick={() => void sendSelectedProperties()} className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"><Send className="h-4 w-4" />{sending ? 'Sending…' : 'Send Properties'}</button>
-            </section>
+            </section>}
           </div>
 
           <aside className="space-y-4">
@@ -416,7 +448,7 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
             {pendingError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{pendingError} Wrap-up remains blocked until pending actions can be verified.</p>}
             {pendingLoading && <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">Checking pending actions…</p>}
             {!pendingActions.length && !pendingLoading && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800"><CheckCircle2 className="mr-1 inline h-4 w-4" />No pending actions for this lead.</p>}
-            <div className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="text-sm font-semibold text-slate-900">Transcript</h3><p className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap text-xs leading-5 text-slate-600">{call?.transcript || 'No transcript available.'}</p></div>
+            {!invalidClientCall && <div className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="text-sm font-semibold text-slate-900">Transcript</h3><p className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap text-xs leading-5 text-slate-600">{call?.transcript || 'No transcript available.'}</p></div>}
             {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
             {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
           </aside>
@@ -426,8 +458,13 @@ export default function PostCallWrapUpModal({ callId, onFinish }: { callId: stri
 
         <footer className="flex flex-col-reverse gap-2 border-t border-slate-200 px-4 py-3 sm:flex-row sm:justify-end sm:px-5">
           <button type="button" disabled={saving || sending} onClick={() => void skip()} className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Close (Skip)</button>
-          <button type="button" disabled={saving || sending || !gateClear || !canApprove} onClick={() => void saveReview('navigate')} className="h-10 rounded-lg border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">Schedule Follow-up</button>
-          <button type="button" disabled={saving || sending || !gateClear || !canApprove} onClick={() => void saveReview('close')} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{approved ? 'Close Wrap-Up' : 'Save & Close'}</button>
+          {invalidClientCall ? <>
+            <label className="text-xs font-medium text-slate-600">Try again at<input type="datetime-local" value={retryDueAt} min={toLocalDateTimeInput(new Date())} onChange={event => setRetryDueAt(event.target.value)} className="mt-1 block h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900" /></label>
+            <button type="button" disabled={saving || sending || !gateClear} onClick={() => void scheduleInvalidRetry()} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Schedule Follow-up (Try Again)</button>
+          </> : <>
+            <button type="button" disabled={saving || sending || !gateClear || !canApprove} onClick={() => void saveReview('navigate')} className="h-10 rounded-lg border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">Schedule Follow-up</button>
+            <button type="button" disabled={saving || sending || !gateClear || !canApprove} onClick={() => void saveReview('close')} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}{approved ? 'Close Wrap-Up' : 'Save & Close'}</button>
+          </>}
         </footer>
       </section>
     </div>

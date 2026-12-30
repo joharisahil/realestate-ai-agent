@@ -1240,12 +1240,12 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
   }
 
   const { data: existingLead, error: duplicateLookupError } = await ctx.supabase.from('leads')
-    .select('id, full_name, phone, interested_in, budget_min, budget_max, location_preference, status, metadata')
+    .select('id, full_name, phone, interested_in, budget_min, budget_max, location_preference, status, metadata, assigned_to')
     .eq('organization_id', profile.organization_id)
     .eq('phone', data.phone)
     .order('created_at', { ascending: true })
     .limit(1)
-    .maybeSingle() as { data: { id: string; full_name: string; phone: string; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; status: string; metadata: Record<string, unknown> | null } | null; error: unknown }
+    .maybeSingle() as { data: { id: string; full_name: string; phone: string; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; status: string; metadata: Record<string, unknown> | null; assigned_to: string | null } | null; error: unknown }
 
   if (duplicateLookupError) return { success: false, error: 'Could not check for an existing lead. Please try again.' }
   if (existingLead) {
@@ -1293,7 +1293,9 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     } as never)
     if (activityError) console.error('Returning customer updated, but activity logging failed:', activityError)
     try {
-      await enqueueLead(existingLead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+      await enqueueLead(existingLead.id, data.priority_call || data.priority === 'hot', profile.organization_id, {
+        assignedAgentId: existingLead.assigned_to,
+      })
     } catch (queueError) {
       console.error('Returning customer updated but could not be queued for an Ainvox call:', queueError)
     }
@@ -1361,7 +1363,9 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
   if (lead.id) {
     let queuedForCallbackAt: string | null = null
     try {
-      const queued = await enqueueLead(lead.id, data.priority_call || data.priority === 'hot', profile.organization_id)
+      const queued = await enqueueLead(lead.id, data.priority_call || data.priority === 'hot', profile.organization_id, {
+        assignedAgentId: assignedTo,
+      })
       if (queued.delayed) queuedForCallbackAt = queued.scheduledAt
     } catch (queueError) {
       console.error('Lead was created but could not be queued for an Ainvox call:', queueError)

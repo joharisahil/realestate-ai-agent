@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendAfterHoursCallQueueTemplate } from '@/services/whatsapp/whatsapp.service'
+import { after } from 'next/server'
 
 export interface BusinessHoursSettings {
   start: string
@@ -36,6 +37,23 @@ export const DEFAULT_CALL_SETTINGS: OrganizationCallSettings = {
   business_hours: { start: '09:00', end: '18:00', timezone: 'Asia/Kolkata' },
   breaks: [{ start: '13:00', end: '14:00', label: 'Lunch' }],
   after_hours_action: 'text_and_queue',
+}
+
+/** Run the queue dispatcher in-process after the request; cron remains the fallback. */
+function triggerQueueDispatchSoon(organizationId: string) {
+  try {
+    after(async () => {
+      try {
+        const { processCallQueue } = await import('@/services/call-queue-dispatcher.service')
+        const result = await processCallQueue({ organizationId })
+        console.info('[call_queue.enqueueLead] Immediate in-process dispatch completed:', { organizationId, result })
+      } catch (error) {
+        console.error('[call_queue.enqueueLead] Immediate in-process dispatch failed; cron remains the fallback:', error)
+      }
+    })
+  } catch (error) {
+    console.error('[call_queue.enqueueLead] Could not schedule in-process dispatch; cron remains the fallback:', error)
+  }
 }
 
 interface ZonedParts { year: number; month: number; day: number; hour: number; minute: number }
@@ -246,6 +264,7 @@ export async function enqueueLead(
       console.log('[call_queue.enqueueLead] Promoted pending queue item:', { leadId, queueId: existing.id, priority })
     }
     const actualSchedule = existing.status === 'pending' && options.scheduledAt ? scheduledAt.toISOString() : existing.scheduled_at
+    if (existing.status === 'pending' && new Date(actualSchedule).getTime() <= now.getTime()) triggerQueueDispatchSoon(organizationId)
     return { id: existing.id, scheduledAt: actualSchedule, delayed: new Date(actualSchedule) > now, alreadyQueued: true }
   }
 
@@ -272,6 +291,7 @@ export async function enqueueLead(
     throw error || new Error('Could not add the lead to the call queue.')
   }
   console.log('[call_queue.enqueueLead] Queue item created:', { leadId, queueId: queued.id, priority, scheduledAt: queued.scheduled_at })
+  if (new Date(queued.scheduled_at).getTime() <= now.getTime()) triggerQueueDispatchSoon(organizationId)
 
   if (afterHours && settings.after_hours_action === 'text_and_queue' && options.notifyAfterHours !== false) {
     const { data: lead } = await admin.from('leads').select('full_name, phone')

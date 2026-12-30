@@ -18,8 +18,28 @@ const STATUS_MAP: Record<string, string> = {
   'no-answer': 'no-answer',
   no_answer: 'no-answer',
   failed: 'failed',
+  invalid_number: 'failed',
+  'invalid-number': 'failed',
+  unallocated: 'failed',
+  unreachable: 'failed',
+  rejected: 'failed',
+  'not-found': 'failed',
+  not_found: 'failed',
   canceled: 'canceled',
   cancelled: 'canceled',
+  ended: 'completed',
+  end: 'completed',
+  hangup: 'completed',
+  'hang-up': 'completed',
+  disconnected: 'completed',
+  terminated: 'completed',
+  'call-ended': 'completed',
+  call_ended: 'completed',
+  timeout: 'no-answer',
+  'not-answered': 'no-answer',
+  not_answered: 'no-answer',
+  fail: 'failed',
+  error: 'failed',
 }
 
 type InboundAgent = {
@@ -91,6 +111,31 @@ function markCallNotPicked(metadata: Record<string, unknown> | null, callId: str
   return { ...(metadata || {}), call_not_picked: true, call_not_picked_at: new Date().toISOString(), call_not_picked_reason: reason, call_not_picked_call_id: callId }
 }
 
+function ainvoxReason(data: Record<string, unknown>) {
+  const keys = [
+    'hangupCause', 'hangup_cause', 'cause', 'causeText', 'cause_text', 'finalCause', 'final_cause',
+    'disconnectReason', 'disconnect_reason', 'failureReason', 'failure_reason', 'reason', 'error',
+    'message', 'statusText', 'status_text', 'sipCause', 'sip_cause', 'sipReason', 'sip_reason',
+  ]
+  const value = keys.map(key => data[key]).find(candidate => typeof candidate === 'string' && candidate.trim())
+  const code = data.sipCode ?? data.sip_code ?? data.causeCode ?? data.cause_code ?? data.errorCode ?? data.error_code ?? data.code ??
+    (typeof data.cause === 'number' ? data.cause : undefined)
+  return [typeof value === 'string' ? value.trim() : '', code != null ? `code=${String(code)}` : ''].filter(Boolean).join(' | ')
+}
+
+function invalidClientOutcome(reason: string, rawStatus: string, causeCode: number, duration: number | null, agentAnswered: boolean, clientAnswered: boolean, leg: 'agent' | 'client' | null) {
+  if (clientAnswered) return null
+  const combined = `${reason} ${rawStatus}`.toLowerCase()
+  const explicitClientFailure = /invalid|unallocat|unreachable|reject|failed|non.?existent|not.?found|unknown subscriber|out of service|no.?route|address incomplete/.test(combined) ||
+    [404, 410, 484, 604, 480, 408, 503].includes(causeCode)
+  const terminalFailedClientLeg = ['failed', 'completed', 'canceled', 'cancelled', 'ended', 'hangup', 'disconnected', 'terminated'].includes(rawStatus)
+  const shortUnansweredBridge = duration !== null && duration <= 2 && !['busy', 'no-answer', 'no_answer', 'not-answered'].includes(rawStatus)
+  const clientLegFailure = leg === 'client' && (explicitClientFailure || terminalFailedClientLeg || shortUnansweredBridge)
+  if ((!agentAnswered && !clientLegFailure) || (!explicitClientFailure && !terminalFailedClientLeg && !shortUnansweredBridge)) return null
+  const invalidNumber = /invalid|unallocat|non.?existent|not.?found|unknown subscriber|address incomplete/.test(combined) || [404, 410, 484, 604].includes(causeCode)
+  return invalidNumber ? 'invalid_number' : 'client_unreachable'
+}
+
 async function updateCallWithTimestampFallback<T>(
   values: Record<string, unknown>,
   runUpdate: (updateValues: Record<string, unknown>) => PromiseLike<T>
@@ -129,26 +174,37 @@ export async function POST(request: Request) {
     const uuid = data.uuid || data.callUuid || data.call_uuid || data.CallSid || data.callSid || data.call_sid
     const agentPhoneValue = data.phoneNumber || data.phone_number || data.to
     const agentPhone = typeof agentPhoneValue === 'string' ? agentPhoneValue.trim() : ''
-    const rawStatus = String(data.status || data.callStatus || data.call_status || '').toLowerCase()
-    const providerError = String(data.error || data.message || data.reason || '')
-    const providerErrorCode = Number(data.code || data.errorCode || data.error_code || data.statusCode || data.status_code)
+    const phoneCandidates = Array.from(new Set([
+      data.phoneNumber, data.phone_number, data.to, data.from, data.callerId, data.caller_id,
+      data.clientPhone, data.client_phone, data.agentPhone, data.agent_phone,
+    ].filter((value): value is string => typeof value === 'string' && Boolean(value.trim())).map(value => value.trim())))
+    const payloadOrganizationId = data.organization_id || data.organizationId
+    const organizationIsValid = typeof payloadOrganizationId === 'string' && /^[0-9a-f-]{36}$/i.test(payloadOrganizationId)
+    const rawStatus = String(data.status || data.callStatus || data.call_status || data.event || data.eventType || data.event_type || '').trim().toLowerCase().replace(/[\s_]+/g, '-')
+    const isEndSignal = /(^|[-_])(end|ended|hangup|hang-up|terminated|disconnected)($|[-_])/.test(String(data.type || data.event || data.eventType || data.event_type || '').toLowerCase())
+    const providerError = ainvoxReason(data)
+    const providerErrorCode = Number(data.code ?? data.errorCode ?? data.error_code ?? data.statusCode ?? data.status_code ??
+      data.sipCode ?? data.sip_code ?? data.causeCode ?? data.cause_code ?? (typeof data.cause === 'number' ? data.cause : undefined))
     const isGatewayFailure = rawStatus === '502' || providerErrorCode === 502 || /502|bad gateway/i.test(providerError)
-    const status = isGatewayFailure ? 'failed' : STATUS_MAP[rawStatus]
+    const mappedStatus = STATUS_MAP[rawStatus]
+    let status: string | undefined = isGatewayFailure ? 'failed' : mappedStatus
 
     const requestedLeg = String(new URL(request.url).searchParams.get('leg') || data.leg || data.callLeg || data.call_leg || '').toLowerCase()
     const leg = requestedLeg === 'agent' || requestedLeg === 'client' ? requestedLeg : null
 
-    if ((!uuid && !agentPhone) || !status) {
-      return NextResponse.json({ error: 'A call UUID or phone number and supported status are required.' }, { status: 400 })
+    if (!uuid && phoneCandidates.length === 0) {
+      return NextResponse.json({ error: 'A call UUID or phone number is required.' }, { status: 400 })
     }
 
     const admin = createAdminClient()
     type CallLog = {
       id: string; lead_id: string; organization_id: string; branch_id: string | null; agent_id: string | null; status: string
       direction: string
+      agent_phone: string | null; client_phone: string | null
       duration: number | null; recording_url: string | null; followup_id: string | null; created_at: string
       notes: string | null; agent_attempts: number; client_attempts: number; agent_status: string | null
       client_status: string | null; ringing_at: string | null; answered_at: string | null
+      ai_insights: Record<string, unknown> | null
       ring_timeout_seconds: number | null; agent_ringing_at: string | null; agent_answered_at: string | null
       client_ringing_at: string | null; client_answered_at: string | null
       wrap_up_status: 'pending' | 'completed' | 'skipped' | null
@@ -158,11 +214,12 @@ export async function POST(request: Request) {
     let omitOptionalTimestamps = false
     for (let retry = 0; retry <= 3; retry++) {
       const selectFields = omitOptionalTimestamps
-        ? 'id, lead_id, organization_id, branch_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id'
-        : 'id, lead_id, organization_id, branch_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at, wrap_up_status, wrap_up_agent_id'
+        ? 'id, lead_id, organization_id, branch_id, agent_id, direction, agent_phone, client_phone, status, duration, recording_url, followup_id, created_at, notes, ai_insights, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id'
+        : 'id, lead_id, organization_id, branch_id, agent_id, direction, agent_phone, client_phone, status, duration, recording_url, followup_id, created_at, notes, ai_insights, agent_attempts, client_attempts, agent_status, client_status, ringing_at, answered_at, ring_timeout_seconds, agent_ringing_at, agent_answered_at, client_ringing_at, client_answered_at, wrap_up_status, wrap_up_agent_id'
       const findCall = async (phoneLeg: 'agent' | 'client' | null) => {
         const runLookup = async (fields: string) => {
           let query: any = admin.from('calls').select(fields)
+          if (organizationIsValid) query = query.eq('organization_id', payloadOrganizationId)
           if (phoneLeg === 'agent' || phoneLeg === 'client') {
             query = query.eq('agent_phone', agentPhone).eq('direction', 'inbound').neq('status', 'completed')
           } else {
@@ -177,16 +234,101 @@ export async function POST(request: Request) {
         if (result.error && !omitOptionalTimestamps && isMissingCallTimestampColumn(result.error)) {
           console.warn('[ainvox-status] Optional call timestamp column missing; retrying lookup without timestamp fields.', result.error)
           omitOptionalTimestamps = true
-          result = await runLookup('id, lead_id, organization_id, branch_id, agent_id, direction, status, duration, recording_url, followup_id, created_at, notes, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id')
+          result = await runLookup('id, lead_id, organization_id, branch_id, agent_id, direction, agent_phone, client_phone, status, duration, recording_url, followup_id, created_at, notes, ai_insights, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id')
         }
         if (result.error) throw result.error
         return result.data
       }
 
-      callLog = leg === 'client' && agentPhone ? await findCall('client') : null
       if (!callLog && uuid) callLog = await findCall(null)
-      if (!callLog && leg !== 'client' && agentPhone) {
-        callLog = await findCall('agent')
+      if (!callLog) {
+        for (const phone of phoneCandidates) {
+          const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString()
+          const common = () => admin.from('calls').select(selectFields).eq('direction', 'outbound')
+            .gte('created_at', cutoff).in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+          if (leg !== 'client') {
+            let byAgentQuery: any = common()
+            if (organizationIsValid) byAgentQuery = byAgentQuery.eq('organization_id', payloadOrganizationId)
+            let { data: byAgentPhone, error: byAgentPhoneError } = await byAgentQuery.eq('agent_phone', phone)
+              .order('created_at', { ascending: false }).limit(1).maybeSingle() as { data: CallLog | null; error: unknown }
+            if (byAgentPhoneError && !omitOptionalTimestamps && isMissingCallTimestampColumn(byAgentPhoneError)) {
+              omitOptionalTimestamps = true
+              byAgentPhoneError = null
+              const fields = 'id, lead_id, organization_id, branch_id, agent_id, direction, agent_phone, client_phone, status, duration, recording_url, followup_id, created_at, notes, ai_insights, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id'
+              let retryAgentQuery: any = admin.from('calls').select(fields).eq('direction', 'outbound').gte('created_at', cutoff)
+              if (organizationIsValid) retryAgentQuery = retryAgentQuery.eq('organization_id', payloadOrganizationId)
+              const result = await retryAgentQuery
+                .in('status', ['initiated', 'ringing', 'answered', 'in-progress']).eq('agent_phone', phone)
+                .order('created_at', { ascending: false }).limit(1).maybeSingle() as { data: CallLog | null; error: unknown }
+              byAgentPhone = result.data
+              byAgentPhoneError = result.error
+            }
+            if (byAgentPhoneError) throw byAgentPhoneError
+            if (byAgentPhone) { callLog = byAgentPhone; break }
+          }
+          const outboundFields = omitOptionalTimestamps
+            ? 'id, lead_id, organization_id, branch_id, agent_id, direction, agent_phone, client_phone, status, duration, recording_url, followup_id, created_at, notes, ai_insights, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id'
+            : selectFields
+          if (leg === 'agent') {
+            let profileQuery: any = admin.from('profiles').select('id').eq('phone', phone)
+            if (organizationIsValid) profileQuery = profileQuery.eq('organization_id', payloadOrganizationId)
+            const { data: profilesByPhone, error: profilesByPhoneError } = await profileQuery as {
+              data: Array<{ id: string }> | null; error: unknown
+            }
+            if (profilesByPhoneError) throw profilesByPhoneError
+            const matchingAgentIds = (profilesByPhone || []).map(profile => profile.id)
+            if (matchingAgentIds.length) {
+              let byAgentIdQuery: any = admin.from('calls').select(outboundFields).eq('direction', 'outbound')
+                .gte('created_at', cutoff).in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+                .in('agent_id', matchingAgentIds)
+              if (organizationIsValid) byAgentIdQuery = byAgentIdQuery.eq('organization_id', payloadOrganizationId)
+              const { data: byAgentId, error: byAgentIdError } = await byAgentIdQuery
+                .order('created_at', { ascending: false }).limit(1).maybeSingle() as { data: CallLog | null; error: unknown }
+              if (byAgentIdError) throw byAgentIdError
+              if (byAgentId) { callLog = byAgentId; break }
+            }
+          }
+          let clientPhoneQuery: any = admin.from('calls').select(outboundFields)
+            .eq('direction', 'outbound').gte('created_at', cutoff).in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+          if (organizationIsValid) clientPhoneQuery = clientPhoneQuery.eq('organization_id', payloadOrganizationId)
+          let { data: byClientPhone, error: byClientPhoneError } = await clientPhoneQuery.eq('client_phone', phone)
+            .order('created_at', { ascending: false }).limit(1).maybeSingle() as { data: CallLog | null; error: unknown }
+          if (byClientPhoneError && !omitOptionalTimestamps && isMissingCallTimestampColumn(byClientPhoneError)) {
+            omitOptionalTimestamps = true
+            const fields = 'id, lead_id, organization_id, branch_id, agent_id, direction, agent_phone, client_phone, status, duration, recording_url, followup_id, created_at, notes, ai_insights, agent_attempts, client_attempts, agent_status, client_status, wrap_up_status, wrap_up_agent_id'
+            let retryClientQuery: any = admin.from('calls').select(fields).eq('direction', 'outbound').gte('created_at', cutoff)
+            if (organizationIsValid) retryClientQuery = retryClientQuery.eq('organization_id', payloadOrganizationId)
+            const result = await retryClientQuery
+              .in('status', ['initiated', 'ringing', 'answered', 'in-progress']).eq('client_phone', phone)
+              .order('created_at', { ascending: false }).limit(1).maybeSingle() as { data: CallLog | null; error: unknown }
+            byClientPhone = result.data
+            byClientPhoneError = result.error
+          }
+          if (byClientPhoneError) throw byClientPhoneError
+          if (byClientPhone) { callLog = byClientPhone; break }
+          let leadPhoneQuery: any = admin.from('leads').select('id').eq('phone', phone)
+          if (organizationIsValid) leadPhoneQuery = leadPhoneQuery.eq('organization_id', payloadOrganizationId)
+          const { data: leadsByPhone, error: leadsByPhoneError } = await leadPhoneQuery
+            .limit(25) as { data: Array<{ id: string }> | null; error: unknown }
+          if (leadsByPhoneError) throw leadsByPhoneError
+          const leadIds = (leadsByPhone || []).map(lead => lead.id)
+          if (leadIds.length) {
+            let byLeadQuery: any = admin.from('calls').select(outboundFields)
+              .in('lead_id', leadIds).eq('direction', 'outbound').gte('created_at', cutoff)
+            if (organizationIsValid) byLeadQuery = byLeadQuery.eq('organization_id', payloadOrganizationId)
+            const { data: byLeadPhone, error: byLeadPhoneError } = await byLeadQuery
+              .in('status', ['initiated', 'ringing', 'answered', 'in-progress'])
+              .order('created_at', { ascending: false }).limit(1).maybeSingle() as { data: CallLog | null; error: unknown }
+            if (byLeadPhoneError) throw byLeadPhoneError
+            if (byLeadPhone) { callLog = byLeadPhone; break }
+          }
+        }
+        if (callLog) console.info('[ainvox-status] Matched outbound call by phone fallback.', { callId: callLog.id })
+      }
+      // Prefer the outbound phone/agent match above; only then preserve the
+      // inbound bridge lookup by the agent phone carried in Ainvox payloads.
+      if (!callLog && leg && agentPhone) {
+        callLog = await findCall(leg)
         if (callLog) console.info('[ainvox-status] Matched inbound call by agent phone.', { agentPhone, callId: callLog.id })
       }
       if (callLog || retry === 3) break
@@ -197,6 +339,24 @@ export async function POST(request: Request) {
     if (!callLog) {
       console.error('Ainvox status call row was still missing after 3 retries:', { uuid, agentPhone, leg })
       return NextResponse.json({ success: true, ignored: 'Call log not found.' }, { status: 200 })
+    }
+
+    if (uuid) {
+      const { error: uuidUpdateError } = await admin.from('calls').update({ ainvox_uuid: String(uuid) } as never)
+        .eq('id', callLog.id).eq('organization_id', callLog.organization_id)
+      if (uuidUpdateError) console.warn('[ainvox-status] Could not update call with latest provider UUID:', uuidUpdateError)
+    }
+
+    if (!status && (isEndSignal || data.duration != null || providerError || data.endedAt || data.ended_at || data.hangupTime || data.hangup_time)) {
+      status = providerErrorCode === 502 || /failed|error|invalid|unreachable|reject/i.test(providerError) ? 'failed' : 'completed'
+    }
+    if (!status) {
+      const bothLegsAnswered = Boolean(callLog.agent_answered_at) && Boolean(callLog.client_answered_at)
+      if (bothLegsAnswered) status = 'completed'
+    }
+    if (!status) {
+      console.info('[ainvox-status] Acknowledging webhook with no recognizable status and no terminal signal.', { callId: callLog.id, leg })
+      return NextResponse.json({ success: true, ignored: 'No actionable status was present.' })
     }
 
     const durationValue = data.duration ?? data.callDuration ?? data.call_duration
@@ -233,10 +393,18 @@ export async function POST(request: Request) {
     const incomingRecordingUrl = getPlaybackUrl(data.recordingUrl || data.recording_url || data.recordingPath || data.recording_path || data.recording)
     const recordingUrl = incomingRecordingUrl || callLog.recording_url
     const duration = parsedDuration !== null && Number.isFinite(parsedDuration) ? parsedDuration : callLog.duration
+    const agentAnswered = Boolean(callLog.agent_answered_at) || ['answered', 'in-progress', 'in_progress'].includes(String(callLog.agent_status || '').toLowerCase()) || callLog.status === 'answered' || callLog.status === 'in-progress'
+    const clientAnswered = Boolean(callLog.client_answered_at) || ['answered', 'in-progress', 'in_progress', 'completed'].includes(String(callLog.client_status || '').toLowerCase())
+    const invalidStatusForDetection = rawStatus || (isEndSignal ? 'completed' : '')
+    const invalidOutcome = callLog.direction === 'outbound'
+      ? invalidClientOutcome(providerError || invalidStatusForDetection, invalidStatusForDetection, providerErrorCode, duration, agentAnswered, clientAnswered, leg)
+      : null
     const terminalStatuses = new Set(['completed', 'failed', 'busy', 'no-answer', 'canceled'])
     const legStatusColumn = leg === 'agent' ? 'agent_status' : leg === 'client' ? 'client_status' : null
     const previousLegStatus = leg === 'agent' ? callLog.agent_status : leg === 'client' ? callLog.client_status : null
-    if (leg ? Boolean(previousLegStatus && terminalStatuses.has(previousLegStatus)) : terminalStatuses.has(callLog.status)) {
+    const alreadyInvalidClientCall = ['invalid_number', 'client_unreachable'].includes(String(callLog.ai_insights?.outcome || '')) && callLog.status === 'failed'
+    if (alreadyInvalidClientCall) return NextResponse.json({ success: true, ignored: 'Invalid client failure already recorded.' })
+    if (!invalidOutcome && (leg ? Boolean(previousLegStatus && terminalStatuses.has(previousLegStatus)) : terminalStatuses.has(callLog.status))) {
       return NextResponse.json({ success: true, ignored: 'Call leg already has a terminal status.' })
     }
 
@@ -244,8 +412,65 @@ export async function POST(request: Request) {
     const explicitMissedStatus = effectiveStatus === 'no-answer' || effectiveStatus === 'busy'
     const failureReason = Boolean(leg && explicitMissedStatus)
     const retryEligible = failureReason && !callWasAnswered && (leg !== 'client' || callLog.direction === 'outbound')
-    const currentAttempts = leg === 'agent' ? callLog.agent_attempts : leg === 'client' ? callLog.client_attempts : 0
+    const currentAttempts = invalidOutcome
+      ? callLog.client_attempts
+      : leg === 'agent' ? callLog.agent_attempts : leg === 'client' ? callLog.client_attempts : 0
     let update: Record<string, unknown> = { status: effectiveStatus }
+
+    if (invalidOutcome) {
+      const { data: failedLead } = await admin.from('leads').select('full_name, phone')
+        .eq('id', callLog.lead_id).eq('organization_id', callLog.organization_id).maybeSingle() as {
+          data: { full_name: string; phone: string | null } | null
+        }
+      const { data: failedAgent } = callLog.agent_id ? await admin.from('profiles').select('full_name')
+        .eq('id', callLog.agent_id).eq('organization_id', callLog.organization_id).maybeSingle() as { data: { full_name: string } | null } : { data: null }
+      const clientPhone = failedLead?.phone || String(data.clientPhone || data.client_phone || data.callerId || data.caller_id || '') || 'number unavailable'
+      const agentName = failedAgent?.full_name || 'Agent'
+      const clientName = failedLead?.full_name || 'Client'
+      const ainvoxRawReason = providerError || rawStatus || 'Client leg failed to connect'
+      const updatedInsights = { ...(callLog.ai_insights || {}), outcome: invalidOutcome, ainvox_reason: ainvoxRawReason, ainvox_status: rawStatus, client_leg_status: status }
+      update = {
+        ...update,
+        status: 'failed',
+        client_status: 'failed',
+        client_attempts: currentAttempts + 1,
+        duration,
+        ai_insights: updatedInsights,
+        notes: `${callLog.notes || ''} | outcome=${invalidOutcome}; ainvox_reason=${ainvoxRawReason}`,
+        wrap_up_status: 'pending',
+        ...(callLog.agent_id && callLog.wrap_up_agent_id == null ? { wrap_up_agent_id: callLog.agent_id } : {}),
+        ...(answeredAt ? { answered_at: answeredAt } : {}),
+      }
+      let invalidUpdateQuery: any = admin.from('calls').update(update as never)
+        .eq('id', callLog.id).eq('organization_id', callLog.organization_id)
+        .eq('client_attempts', currentAttempts)
+      invalidUpdateQuery = callLog.client_status === null
+        ? invalidUpdateQuery.is('client_status', null)
+        : invalidUpdateQuery.eq('client_status', callLog.client_status)
+      const { data: invalidUpdateClaim, error: invalidCallUpdateError } = await invalidUpdateQuery.select('id').maybeSingle() as {
+        data: { id: string } | null
+        error: unknown
+      }
+      if (invalidCallUpdateError) throw invalidCallUpdateError
+      if (!invalidUpdateClaim) return NextResponse.json({ success: true, ignored: 'Invalid client failure already recorded.' })
+
+      const invalidTitle = 'Call Failed — Invalid / Unreachable Client Number'
+      const invalidBody = `Outbound bridge answered by agent ${agentName}, but client ${clientPhone} could not be connected (Reason: ${ainvoxRawReason}). Action: number edit needed.`
+      const { data: existingInvalidActivity } = await admin.from('lead_activities').select('id')
+        .eq('lead_id', callLog.lead_id).eq('organization_id', callLog.organization_id)
+        .eq('title', invalidTitle).eq('metadata->>call_id', callLog.id).maybeSingle() as { data: { id: string } | null }
+      const invalidActivity = {
+        lead_id: callLog.lead_id, organization_id: callLog.organization_id, performed_by: callLog.agent_id,
+        type: 'call', title: invalidTitle, body: invalidBody,
+        metadata: { call_id: callLog.id, outcome: invalidOutcome, ainvox_reason: ainvoxRawReason, agent_id: callLog.agent_id, client_phone: clientPhone },
+      }
+      const { error: invalidActivityError } = existingInvalidActivity
+        ? await admin.from('lead_activities').update(invalidActivity as never).eq('id', existingInvalidActivity.id)
+        : await admin.from('lead_activities').insert(invalidActivity as never)
+      if (invalidActivityError) throw invalidActivityError
+
+      return NextResponse.json({ success: true, outcome: invalidOutcome, terminal: true, retryScheduled: false })
+    }
 
     // Wrap-up assignment: always set both status and agent id when the call completes.
     if (effectiveStatus === 'completed') {

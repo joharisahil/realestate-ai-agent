@@ -26,6 +26,12 @@ function normalizeEmail(email?: string | null): string {
   return typeof email === 'string' ? email.trim().toLowerCase() : ''
 }
 
+function hasSuperadminRole(roleKey?: string | null, permissions?: Record<string, unknown> | null) {
+  const normalizedRole = (roleKey || '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  return normalizedRole === 'superadmin' || permissions?.is_superadmin === true ||
+    permissions?.superadmin === true || permissions?.can_manage_all_branches === true
+}
+
 async function hasDuplicateOrganizationEmail(
   admin: ReturnType<typeof createAdminClient>,
   organizationId: string,
@@ -251,18 +257,28 @@ export async function addTeamMemberAction(input: {
       && currentUserProfile.role_id
       ? await supabase.from('roles').select('role_key, permissions').eq('id', currentUserProfile.role_id).single() as { data: { role_key: string; permissions: Record<string, boolean> } | null }
       : { data: null }
-    const creatorIsSuperadmin = (currentUserProfile?.role || '').toLowerCase() === 'superadmin' || (currentRole?.role_key || '').toLowerCase() === 'superadmin'
+    const creatorIsSuperadmin = hasSuperadminRole(currentUserProfile?.role, currentRole?.permissions) ||
+      hasSuperadminRole(currentRole?.role_key, currentRole?.permissions)
     if (!currentUserProfile || (!creatorIsSuperadmin && !currentRole?.permissions?.can_manage_users && !isManagerLike(currentRole?.role_key || currentUserProfile.role))) {
       return { success: false, error: 'Only managers or administrators can invite team members.' }
     }
 
     const adminClient = createAdminClient()
-    const { data: assignedRole } = (input.role_id
-      ? await adminClient.from('roles').select('id, role_key').eq('id', input.role_id).eq('organization_id', currentUserProfile.organization_id).single()
-      : await adminClient.from('roles').select('id, role_key').eq('organization_id', currentUserProfile.organization_id).eq('role_key', input.role || 'sales_agent').single()) as { data: { id: string; role_key: string } | null }
-    if (!assignedRole) return { success: false, error: 'Choose a valid role in your organization.' }
-    const targetIsSuperadmin = assignedRole.role_key.toLowerCase() === 'superadmin'
-    if (targetIsSuperadmin && !creatorIsSuperadmin) return { success: false, error: 'Only a superadmin can create another superadmin.' }
+    const { data: requestedRole } = (input.role_id
+      ? await adminClient.from('roles').select('id, role_key, permissions').eq('id', input.role_id).eq('organization_id', currentUserProfile.organization_id).single()
+      : await adminClient.from('roles').select('id, role_key, permissions').eq('organization_id', currentUserProfile.organization_id).eq('role_key', input.role || 'sales_agent').single()) as { data: { id: string; role_key: string; permissions: Record<string, unknown> | null } | null }
+    if (!requestedRole) return { success: false, error: 'Choose a valid role in your organization.' }
+    const targetIsSuperadmin = hasSuperadminRole(requestedRole.role_key, requestedRole.permissions)
+    if (targetIsSuperadmin && !creatorIsSuperadmin) return { success: false, error: 'Not authorized to assign Superadmin role.' }
+    let assignedRole = requestedRole
+    if (targetIsSuperadmin) {
+      const { data: canonicalRole } = await adminClient.from('roles').select('id, role_key, permissions')
+        .eq('organization_id', currentUserProfile.organization_id).ilike('role_key', 'superadmin').maybeSingle() as {
+          data: { id: string; role_key: string; permissions: Record<string, unknown> | null } | null
+        }
+      if (!canonicalRole) return { success: false, error: 'The organization Superadmin role is not configured.' }
+      assignedRole = canonicalRole
+    }
     let targetBranchId: string | null = null
     if (!targetIsSuperadmin) {
       if (typeof input.branch_id !== 'string' || !input.branch_id.trim()) {
@@ -361,13 +377,13 @@ async function getUserManagementContext() {
 
   const { data: role } = profile.role_id
     ? await supabase.from('roles').select('role_key, permissions').eq('id', profile.role_id).single() as {
-        data: { role_key: string; permissions: Record<string, boolean> } | null
+        data: { role_key: string; permissions: Record<string, unknown> | null } | null
       }
     : { data: null }
   const canManageUsers = isAdminLike(profile.role) || isAdminLike(role?.role_key) || role?.permissions?.can_manage_users === true
   if (!canManageUsers) return { error: 'Manage Users permission is required.' as const }
 
-  return { supabase, profile, admin: createAdminClient(), isSuperadmin: profile.role.toLowerCase() === 'superadmin' || (role?.role_key || '').toLowerCase() === 'superadmin' }
+  return { supabase, profile, admin: createAdminClient(), isSuperadmin: hasSuperadminRole(profile.role, role?.permissions) || hasSuperadminRole(role?.role_key, role?.permissions) }
 }
 
 export async function updateManagedUserAction(
@@ -376,6 +392,7 @@ export async function updateManagedUserAction(
   isActive: boolean,
   phone?: string | null,
   email?: string | null,
+  branchId?: string | null,
 ): Promise<ActionResult> {
   try {
     const context = await getUserManagementContext()
@@ -384,16 +401,37 @@ export async function updateManagedUserAction(
     if (phone !== undefined && phone !== null && typeof phone !== 'string') return { success: false, error: 'Enter a valid phone number.' }
     if (email !== undefined && email !== null && typeof email !== 'string') return { success: false, error: 'Enter a valid email address.' }
 
-    const { data: role } = await context.admin.from('roles').select('id, role_key')
-      .eq('id', roleId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; role_key: string } | null }
-    if (!role) return { success: false, error: 'Select a role from your organization.' }
-    if (role.role_key.toLowerCase() === 'superadmin' && !context.isSuperadmin) {
-      return { success: false, error: 'Only a superadmin can assign the superadmin role.' }
+    const { data: requestedRole } = await context.admin.from('roles').select('id, role_key, permissions')
+      .eq('id', roleId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; role_key: string; permissions: Record<string, unknown> | null } | null }
+    if (!requestedRole) return { success: false, error: 'Select a role from your organization.' }
+    const requestedRoleIsSuperadmin = hasSuperadminRole(requestedRole.role_key, requestedRole.permissions)
+    if (requestedRoleIsSuperadmin && !context.isSuperadmin) {
+      return { success: false, error: 'Not authorized to assign Superadmin role.' }
+    }
+    let role = requestedRole
+    if (requestedRoleIsSuperadmin) {
+      const { data: canonicalRole } = await context.admin.from('roles').select('id, role_key, permissions')
+        .eq('organization_id', context.profile.organization_id).ilike('role_key', 'superadmin').maybeSingle() as {
+          data: { id: string; role_key: string; permissions: Record<string, unknown> | null } | null
+        }
+      if (!canonicalRole) return { success: false, error: 'The organization Superadmin role is not configured.' }
+      role = canonicalRole
     }
 
-    const { data: target } = await context.admin.from('profiles').select('id, branch_id, email')
-      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; branch_id: string | null; email: string | null } | null }
+    const { data: target } = await context.admin.from('profiles').select('id, branch_id, email, role, role_id')
+      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; branch_id: string | null; email: string | null; role: string | null; role_id: string | null } | null }
     if (!target) return { success: false, error: 'User not found in your organization.' }
+    let targetRoleIsSuperadmin = hasSuperadminRole(target.role)
+    if (target.role_id) {
+      const { data: currentTargetRole } = await context.admin.from('roles').select('role_key, permissions')
+        .eq('id', target.role_id).eq('organization_id', context.profile.organization_id).maybeSingle() as {
+          data: { role_key: string; permissions: Record<string, unknown> | null } | null
+        }
+      targetRoleIsSuperadmin = targetRoleIsSuperadmin || hasSuperadminRole(currentTargetRole?.role_key, currentTargetRole?.permissions)
+    }
+    if (targetRoleIsSuperadmin && !context.isSuperadmin) {
+      return { success: false, error: 'Only a superadmin can edit a Superadmin user.' }
+    }
     if (!context.isSuperadmin && target.branch_id !== context.profile.branch_id) return { success: false, error: 'You can only manage users in your branch.' }
     if (phone !== undefined && await hasDuplicateOrganizationPhone(context.admin, context.profile.organization_id, phone, memberId)) {
       return { success: false, error: 'This phone number is already registered to another user in your organization.' }
@@ -403,12 +441,18 @@ export async function updateManagedUserAction(
     if (normalizedEmail && await hasDuplicateOrganizationEmail(context.admin, context.profile.organization_id, normalizedEmail, memberId)) {
       return { success: false, error: 'This email is already registered to another user in your organization.' }
     }
-    let targetBranchId: string | null = role.role_key.toLowerCase() === 'superadmin' ? null : target.branch_id || context.profile.branch_id
-    if (!targetBranchId && role.role_key.toLowerCase() !== 'superadmin' && context.isSuperadmin) {
-      const { data: defaultBranch } = await context.admin.from('branches').select('id').eq('organization_id', context.profile.organization_id).eq('is_default', true).eq('is_active', true).maybeSingle() as { data: { id: string } | null }
-      targetBranchId = defaultBranch?.id || null
+    const targetBranchId: string | null = requestedRoleIsSuperadmin
+      ? null
+      : context.isSuperadmin
+        ? branchId?.trim() || ''
+        : context.profile.branch_id
+    if (!requestedRoleIsSuperadmin && !targetBranchId) return { success: false, error: 'Choose an active branch before assigning this role.' }
+    if (!requestedRoleIsSuperadmin && targetBranchId) {
+      const { data: validBranch } = await context.admin.from('branches').select('id')
+        .eq('id', targetBranchId).eq('organization_id', context.profile.organization_id)
+        .eq('is_active', true).maybeSingle()
+      if (!validBranch) return { success: false, error: 'Select an active branch in your organization.' }
     }
-    if (role.role_key.toLowerCase() !== 'superadmin' && !targetBranchId) return { success: false, error: 'Choose an active branch before assigning this role.' }
 
     const emailChanged = normalizedEmail !== undefined && normalizedEmail !== normalizeEmail(target.email)
     if (emailChanged) {
@@ -457,9 +501,20 @@ export async function deleteManagedUserAction(memberId: string): Promise<ActionR
     if ('error' in context && context.error) return { success: false, error: context.error }
     if (!memberId || memberId === context.profile.id) return { success: false, error: 'You cannot remove your own account here.' }
 
-    const { data: target } = await context.admin.from('profiles').select('id, branch_id')
-      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle() as { data: { id: string; branch_id: string | null } | null }
+    const { data: target } = await context.admin.from('profiles').select('id, branch_id, role, role_id')
+      .eq('id', memberId).eq('organization_id', context.profile.organization_id).maybeSingle() as {
+        data: { id: string; branch_id: string | null; role: string | null; role_id: string | null } | null
+      }
     if (!target) return { success: false, error: 'User not found in your organization.' }
+    let targetIsSuperadmin = hasSuperadminRole(target.role)
+    if (target.role_id) {
+      const { data: targetRole } = await context.admin.from('roles').select('role_key, permissions')
+        .eq('id', target.role_id).eq('organization_id', context.profile.organization_id).maybeSingle() as {
+          data: { role_key: string; permissions: Record<string, unknown> | null } | null
+        }
+      targetIsSuperadmin ||= hasSuperadminRole(targetRole?.role_key, targetRole?.permissions)
+    }
+    if (targetIsSuperadmin && !context.isSuperadmin) return { success: false, error: 'Only a superadmin can delete a Superadmin user.' }
     if (!context.isSuperadmin && target.branch_id !== context.profile.branch_id) return { success: false, error: 'You can only manage users in your branch.' }
 
     const { error } = await context.admin.auth.admin.deleteUser(memberId)

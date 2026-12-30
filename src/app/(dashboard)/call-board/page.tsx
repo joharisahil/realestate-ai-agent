@@ -9,8 +9,10 @@ type LeadInfo = { id: string; full_name: string; phone: string | null; source: s
 type AgentInfo = { id: string; full_name: string; role?: string; is_available: boolean; is_active: boolean }
 type CallRow = {
   id: string; organization_id: string; lead_id: string; agent_id: string | null; status: string
-  direction: string; created_at: string; answered_at?: string | null; duration: number | null
-  notes: string | null; lead: LeadInfo | null; agent: { id: string; full_name: string } | null
+  direction: string; created_at: string; answered_at?: string | null; client_answered_at?: string | null
+  client_status?: string | null; duration: number | null
+  notes: string | null; ai_insights?: Record<string, unknown> | null
+  lead: LeadInfo | null; agent: { id: string; full_name: string } | null
 }
 type QueueRow = {
   id: string; organization_id: string; lead_id: string; priority: number; status: string
@@ -19,6 +21,35 @@ type QueueRow = {
 type SourceFilter = 'all' | 'manual' | 'inbound' | 'instagram' | 'facebook'
 type PriorityFilter = 'all' | 'priority' | 'normal'
 const CALL_AGENT_ROLES = ['sales_agent', 'sales_manager', 'admin', 'field_executive']
+const LIVE_CALL_STATUSES = new Set(['initiated', 'ringing', 'answered', 'in-progress'])
+
+function isTerminalInvalidClientCall(call: CallRow) {
+  const outcome = String(call.ai_insights?.outcome || '')
+  return ['invalid_number', 'client_unreachable'].includes(outcome) || call.client_status === 'failed'
+}
+
+function isStaleAnsweredCall(call: CallRow, now: number) {
+  const clientStatus = String(call.client_status || '').toLowerCase()
+  const clientAnswered = Boolean(call.client_answered_at) || ['answered', 'completed', 'in-progress', 'in_progress'].includes(clientStatus)
+  const answeredAt = call.answered_at ? new Date(call.answered_at).getTime() : new Date(call.created_at).getTime()
+  return call.direction === 'outbound' && ['answered', 'in-progress'].includes(call.status) &&
+    !clientAnswered && clientStatus !== 'failed' && Number.isFinite(answeredAt) && now - answeredAt > 90_000
+}
+
+function isStaleUnansweredCall(call: CallRow, now: number) {
+  if (call.direction !== 'outbound' || !['initiated', 'ringing'].includes(call.status)) return false
+  const hasAnswer = Boolean(call.answered_at) || ['answered', 'completed', 'in-progress', 'in_progress'].includes(String(call.client_status || '').toLowerCase())
+  const createdAt = new Date(call.created_at).getTime()
+  return !hasAnswer && Number.isFinite(createdAt) && now - createdAt > 120_000
+}
+
+function shouldExcludeFromLiveBoard(call: CallRow, now: number) {
+  return isTerminalInvalidClientCall(call) || isStaleAnsweredCall(call, now) || isStaleUnansweredCall(call, now)
+}
+
+function isLiveCall(call: CallRow, now: number) {
+  return LIVE_CALL_STATUSES.has(call.status) && !shouldExcludeFromLiveBoard(call, now)
+}
 
 function isCallAgent(agent: AgentInfo) {
   return CALL_AGENT_ROLES.includes(agent.role || '')
@@ -96,7 +127,7 @@ export default function CallBoardPage() {
         currentRole = String(assignedRole?.role_key || currentRole).trim().toLowerCase().replace(/[ -]+/g, '_')
       }
       const isScopedAgent = currentRole === 'sales_agent' || currentRole === 'field_executive'
-      let callsQuery = (supabase as any).from('calls').select('id, organization_id, lead_id, agent_id, status, direction, created_at, answered_at, duration, notes, leads:lead_id ( id, full_name, phone, source, priority, assigned_to, metadata ), profiles:agent_id ( id, full_name )')
+      let callsQuery = (supabase as any).from('calls').select('id, organization_id, lead_id, agent_id, status, direction, created_at, answered_at, client_answered_at, client_status, duration, notes, ai_insights, leads:lead_id ( id, full_name, phone, source, priority, assigned_to, metadata ), profiles:agent_id ( id, full_name )')
         .eq('organization_id', orgId).in('status', ['initiated', 'ringing', 'answered', 'in-progress', 'no-answer'])
       let queueQuery = (supabase as any).from('call_queue').select('id, organization_id, lead_id, priority, status, scheduled_at, created_at, leads:lead_id ( id, full_name, phone, source, priority, assigned_to, metadata )')
         .eq('organization_id', orgId).eq('status', 'pending')
@@ -138,7 +169,7 @@ export default function CallBoardPage() {
       setAgentScoped(isScopedAgent)
       setOrganizationId(orgId)
       setAgents(agentRows)
-      setCalls(callRows)
+      setCalls(callRows.filter(call => !shouldExcludeFromLiveBoard(call, Date.now())))
       setQueue(queueRows)
       setAgentFilter(isScopedAgent ? user.id : '')
       setLoading(false)
@@ -149,7 +180,6 @@ export default function CallBoardPage() {
 
   useEffect(() => {
     if (!organizationId) return
-    const activeStatuses = new Set(['initiated', 'ringing', 'answered', 'in-progress'])
     const channel = supabase.channel('call-board')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'calls', filter: `organization_id=eq.${organizationId}` }, (payload: any) => {
         if (payload.eventType === 'DELETE') {
@@ -158,7 +188,7 @@ export default function CallBoardPage() {
         }
         const row = payload.new
         if (!row?.id) return
-        if (!activeStatuses.has(row.status) && row.status !== 'no-answer') {
+        if ((!LIVE_CALL_STATUSES.has(row.status) && row.status !== 'no-answer') || shouldExcludeFromLiveBoard(row as CallRow, Date.now())) {
           setCalls(rows => rows.filter(item => item.id !== row.id))
           return
         }
@@ -232,13 +262,18 @@ export default function CallBoardPage() {
     return () => window.clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    setCalls(rows => rows.filter(call => !shouldExcludeFromLiveBoard(call, now)))
+  }, [now])
+
   const agentStatus = useMemo(() => {
-    const ringing = new Set(calls.filter(call => ['initiated', 'ringing'].includes(call.status)).map(call => call.agent_id).filter(Boolean))
-    const talking = new Set(calls.filter(call => ['answered', 'in-progress'].includes(call.status)).map(call => call.agent_id).filter(Boolean))
+    const liveCalls = calls.filter(call => isLiveCall(call, now))
+    const ringing = new Set(liveCalls.filter(call => ['initiated', 'ringing'].includes(call.status)).map(call => call.agent_id).filter(Boolean))
+    const talking = new Set(liveCalls.filter(call => ['answered', 'in-progress'].includes(call.status)).map(call => call.agent_id).filter(Boolean))
     const busy = new Set([...ringing, ...talking])
     const idle = agents.filter(agent => agent.is_available && !busy.has(agent.id)).length
     return { ringing: ringing.size, talking: talking.size, idle }
-  }, [agents, calls])
+  }, [agents, calls, now])
 
   const visibleCalls = calls.filter(call => {
     if (agentScoped && call.lead?.assigned_to !== currentUserId) return false
@@ -249,7 +284,7 @@ export default function CallBoardPage() {
     const query = search.trim().toLowerCase()
     return !query || [call.lead?.full_name, call.lead?.phone, call.agent?.full_name].some(value => value?.toLowerCase().includes(query))
   })
-  const activeVisibleCalls = visibleCalls.filter(call => ['initiated', 'ringing', 'answered', 'in-progress'].includes(call.status))
+  const activeVisibleCalls = visibleCalls.filter(call => isLiveCall(call, now))
   const visibleNotPickedCalls = visibleCalls.filter(call => call.status === 'no-answer' && call.lead?.metadata?.call_not_picked === true)
   const visibleQueue = queue.filter(item => {
     if (agentScoped && item.lead?.assigned_to !== currentUserId) return false

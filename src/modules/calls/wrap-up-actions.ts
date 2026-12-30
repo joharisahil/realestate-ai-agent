@@ -123,7 +123,7 @@ export async function getPendingPostCallWrapUpsAction() {
   const { data, error } = await admin.from('calls')
     .select('id, lead_id, organization_id, status, wrap_up_status, wrap_up_agent_id, created_at, leads:lead_id(id, full_name, phone)')
     .eq('organization_id', viewer.organizationId)
-    .eq('status', 'completed')
+    .in('status', ['completed', 'failed'])
     .eq('wrap_up_agent_id', viewer.id)
     .eq('wrap_up_status', 'pending')
     .order('created_at', { ascending: false })
@@ -154,7 +154,7 @@ export async function getPostCallWrapUpDetailsAction(callId: string) {
   }
   if (!data) return { success: false as const, error: 'This call is no longer waiting for your wrap-up.' }
   const lead = Array.isArray(data.leads) ? data.leads[0] : data.leads
-  const pending = data.status === 'completed' && data.wrap_up_status === 'pending'
+  const pending = ['completed', 'failed'].includes(data.status) && data.wrap_up_status === 'pending'
   return { success: true as const, data: { ...data, lead, pending } as PostCallWrapUp }
 }
 
@@ -266,8 +266,77 @@ export async function skipPostCallWrapUpAction(callId: string) {
   if (!viewer) return { success: false as const, error: 'Not authenticated.' }
   const admin = createAdminClient() as any
   const { data, error } = await admin.from('calls').update({ wrap_up_status: 'skipped' })
-    .eq('id', callId).eq('organization_id', viewer.organizationId).eq('status', 'completed')
+    .eq('id', callId).eq('organization_id', viewer.organizationId).in('status', ['completed', 'failed'])
     .eq('wrap_up_agent_id', viewer.id).eq('wrap_up_status', 'pending').select('id').maybeSingle()
   if (error || !data) return { success: false as const, error: 'This call is no longer waiting for your wrap-up.' }
   return { success: true as const, data: undefined, message: 'Wrap-up skipped.' }
+}
+
+export async function scheduleInvalidNumberFollowupAction(callId: string, dueAtInput?: string) {
+  const viewer = await getViewer()
+  if (!viewer) return { success: false as const, error: 'Not authenticated.' }
+  const dueAt = dueAtInput ? new Date(dueAtInput) : new Date(Date.now() + 15 * 60 * 1000)
+  if (!Number.isFinite(dueAt.getTime()) || dueAt.getTime() <= Date.now()) {
+    return { success: false as const, error: 'Choose a follow-up time in the future.' }
+  }
+
+  const admin = createAdminClient() as any
+  const { data: call, error: callError } = await admin.from('calls')
+    .select('id, lead_id, organization_id, branch_id, agent_id, status, wrap_up_status, wrap_up_agent_id, ai_insights')
+    .eq('id', callId).eq('organization_id', viewer.organizationId)
+    .eq('wrap_up_agent_id', viewer.id).eq('wrap_up_status', 'pending').maybeSingle()
+  if (callError || !call || !['completed', 'failed'].includes(call.status)) {
+    return { success: false as const, error: 'This call is no longer waiting for your wrap-up.' }
+  }
+  const outcome = String(call.ai_insights?.outcome || '')
+  if (!['invalid_number', 'client_unreachable'].includes(outcome)) {
+    return { success: false as const, error: 'This call does not need an invalid-number callback.' }
+  }
+
+  const { data: lead, error: leadError } = await admin.from('leads')
+    .select('full_name, phone').eq('id', call.lead_id).eq('organization_id', viewer.organizationId).maybeSingle()
+  if (leadError || !lead) return { success: false as const, error: 'Could not load the lead for this callback.' }
+
+  const marker = `post_call_invalid:${call.id}`
+  const { data: existingFollowup, error: followupLookupError } = await admin.from('followups')
+    .select('id').eq('lead_id', call.lead_id).eq('organization_id', viewer.organizationId)
+    .eq('status', 'pending').ilike('notes', `%${marker}%`).limit(1).maybeSingle()
+  if (followupLookupError) return { success: false as const, error: 'Could not check for an existing callback.' }
+  if (!existingFollowup) {
+    const { error: followupError } = await admin.from('followups').insert({
+      organization_id: viewer.organizationId,
+      branch_id: call.branch_id,
+      lead_id: call.lead_id,
+      assigned_to: call.agent_id || viewer.id,
+      type: 'call',
+      status: 'pending',
+      due_at: dueAt.toISOString(),
+      notes: `Call Back: retry after client number failure. ${marker}`,
+    })
+    if (followupError) return { success: false as const, error: 'Could not schedule the callback.' }
+  }
+
+  const { data: latestActivity } = await admin.from('lead_activities').select('id, metadata')
+    .eq('lead_id', call.lead_id).eq('organization_id', viewer.organizationId)
+    .eq('title', 'Call Failed — Invalid / Unreachable Client Number')
+    .eq('metadata->>call_id', call.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  const localDueAt = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+  }).format(dueAt)
+  if (latestActivity) {
+    const metadata = latestActivity.metadata && typeof latestActivity.metadata === 'object' ? latestActivity.metadata : {}
+    await admin.from('lead_activities').update({
+      body: `Outbound bridge answered by the agent, but client ${lead.phone || 'number unavailable'} could not be connected (Reason: ${String(call.ai_insights?.ainvox_reason || outcome)}). Action: follow-up scheduled for ${localDueAt}.`,
+      metadata: { ...metadata, followup_scheduled_at: dueAt.toISOString(), wrap_up_action: 'followup_scheduled' },
+    }).eq('id', latestActivity.id)
+  }
+
+  const { error: wrapUpError } = await admin.from('calls').update({ wrap_up_status: 'completed' })
+    .eq('id', call.id).eq('organization_id', viewer.organizationId)
+    .eq('wrap_up_agent_id', viewer.id).eq('wrap_up_status', 'pending')
+  if (wrapUpError) return { success: false as const, error: 'Callback was scheduled, but wrap-up could not be completed.' }
+
+  revalidatePath(`/leads/${call.lead_id}`)
+  revalidatePath('/leads')
+  return { success: true as const, data: { leadId: String(call.lead_id), dueAt: dueAt.toISOString() }, message: 'Call Back follow-up scheduled.' }
 }
