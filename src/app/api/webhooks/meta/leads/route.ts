@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { enqueueLead } from '@/services/queue.service'
 import { LeadAssignmentService } from '@/services/lead-assignment.service'
+import { normalizeIndiaPhone } from '@/lib/phone'
 
 type MetaField = { name?: unknown; values?: unknown }
 type MetaLeadDetails = {
@@ -29,7 +30,7 @@ function normalizePhone(value: unknown): string | null {
   const trimmed = value.trim()
   const digits = trimmed.replace(/\D/g, '')
   if (digits.length < 7 || digits.length > 15) return null
-  return trimmed.startsWith('+') ? `+${digits}` : digits
+  return normalizeIndiaPhone(trimmed.startsWith('+') ? `+${digits}` : digits)
 }
 
 function fieldValue(fields: MetaField[] | undefined, ...names: string[]) {

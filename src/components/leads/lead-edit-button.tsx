@@ -4,14 +4,16 @@ import { FormEvent, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { LoaderCircle, Pencil, X } from 'lucide-react'
 import { updateLeadDetailsAction } from '@/modules/leads/actions'
+import { IndiaPhoneInput } from '@/components/ui/india-phone-input'
 
 export default function LeadEditButton({ lead }: {
-  lead: { id: string; fullName: string; phone: string; interestedIn: string }
+  lead: { id: string; fullName: string; phone: string; alternatePhone?: string | null; interestedIn: string }
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [fullName, setFullName] = useState(lead.fullName)
   const [phone, setPhone] = useState(lead.phone)
+  const [alternatePhone, setAlternatePhone] = useState(lead.alternatePhone || '')
   const [interestedIn, setInterestedIn] = useState(lead.interestedIn)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -21,7 +23,7 @@ export default function LeadEditButton({ lead }: {
     setBusy(true)
     setError(null)
     try {
-      const result = await updateLeadDetailsAction({ leadId: lead.id, fullName, phone, interestedIn })
+      const result = await updateLeadDetailsAction({ leadId: lead.id, fullName, phone, alternatePhone, interestedIn })
       if (!result.success) {
         setError(result.error)
         return
@@ -50,7 +52,10 @@ export default function LeadEditButton({ lead }: {
             <input required maxLength={120} value={fullName} onChange={event => setFullName(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" />
           </label>
           <label className="block text-sm font-medium text-slate-700">Phone
-            <input required type="tel" maxLength={24} value={phone} onChange={event => setPhone(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+            <span className="mt-1.5 block"><IndiaPhoneInput required maxLength={24} value={phone} onChange={setPhone} inputClassName="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-slate-900 outline-none" /></span>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Alternate phone
+            <span className="mt-1.5 block"><IndiaPhoneInput maxLength={24} value={alternatePhone} onChange={setAlternatePhone} placeholder="98765 00000" inputClassName="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-slate-900 outline-none" /></span>
           </label>
           <label className="block text-sm font-medium text-slate-700">Requirements
             <textarea maxLength={1000} rows={3} value={interestedIn} onChange={event => setInterestedIn(event.target.value)} placeholder="For example: 2BHK in Bandra" className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" />

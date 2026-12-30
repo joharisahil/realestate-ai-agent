@@ -23,6 +23,7 @@ import { revertLeadStatusAfterSiteVisitCancellation } from '@/services/site-visi
 import { z } from 'zod'
 import { isManagerLike } from '@/lib/permissions'
 import { getBranchContext } from '@/modules/branches/context'
+import { normalizeIndiaPhone } from '@/lib/phone'
 
 const aiRequirementsOverrideSchema = z.object({
   property_type: z.string().trim().max(100).nullable().optional(),
@@ -254,17 +255,21 @@ export async function updateLeadDetailsAction(input: {
   leadId: string
   fullName: string
   phone: string
+  alternatePhone?: string
   interestedIn: string
 }): Promise<ActionResult> {
   const parsed = z.object({
     leadId: z.string().uuid(),
     fullName: z.string().trim().min(2).max(120),
     phone: z.string().trim().min(8).max(24).regex(/^\+?[0-9 ()-]+$/),
+    alternatePhone: z.string().trim().max(24).regex(/^\+?[0-9 ()-]*$/).optional(),
     interestedIn: z.string().trim().max(1000),
   }).safeParse(input)
   if (!parsed.success) return { success: false, error: 'Enter a valid name, phone number, and requirement.' }
 
   try {
+    const normalizedPhone = normalizeIndiaPhone(parsed.data.phone)
+    const normalizedAlternatePhone = parsed.data.alternatePhone ? normalizeIndiaPhone(parsed.data.alternatePhone) : null
     const ctx = await getContext()
     if (!ctx) return { success: false, error: 'Not authenticated.' }
     const { data: lead, error: lookupError } = await ctx.supabase.from('leads')
@@ -282,7 +287,8 @@ export async function updateLeadDetailsAction(input: {
     const requirementChanged = (lead.interested_in || '') !== (newRequirement || '')
     const { error: updateError } = await ctx.supabase.from('leads').update({
       full_name: parsed.data.fullName,
-      phone: parsed.data.phone,
+      phone: normalizedPhone,
+      alternate_phone: normalizedAlternatePhone,
       interested_in: newRequirement,
     } as never).eq('id', lead.id).eq('organization_id', ctx.profile.organization_id)
     if (updateError) throw updateError
@@ -1071,6 +1077,7 @@ export async function createLeadFromReferral(
 
   const ctx = await getContext()
   if (!ctx) return { success: false, error: 'Not authenticated.' }
+  const normalizedReferralPhone = normalizeIndiaPhone(parsedInput.data.phoneNumber)
 
   try {
     const { data: call, error: callError } = await ctx.supabase.from('calls')
@@ -1097,7 +1104,7 @@ export async function createLeadFromReferral(
     if (originalLeadError) throw originalLeadError
     if (!originalLead) return { success: false, error: 'The referring lead could not be found.' }
 
-    if (normalizePhoneForComparison(parsedInput.data.phoneNumber) === normalizePhoneForComparison(originalLead.phone)) {
+    if (normalizePhoneForComparison(normalizedReferralPhone) === normalizePhoneForComparison(normalizeIndiaPhone(originalLead.phone))) {
       const { error: duplicatePhoneActivityError } = await ctx.supabase.from('lead_activities').insert({
         lead_id: originalLead.id,
         organization_id: ctx.profile.organization_id,
@@ -1130,7 +1137,7 @@ export async function createLeadFromReferral(
       .insert({
         organization_id: ctx.profile.organization_id,
         full_name: parsedInput.data.referralName,
-        phone: parsedInput.data.phoneNumber,
+        phone: normalizedReferralPhone,
         source: 'referral',
         status: 'new',
         priority: 'medium',
@@ -1194,6 +1201,8 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
 
   const { profile } = ctx
   const data = parsed.data
+  const normalizedPhone = normalizeIndiaPhone(data.phone)
+  const normalizedAlternatePhone = data.alternate_phone ? normalizeIndiaPhone(data.alternate_phone) : ''
   let referralFields: {
     referredByName: string | null
     referredByRelation: string | null
@@ -1242,7 +1251,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
   const { data: existingLead, error: duplicateLookupError } = await ctx.supabase.from('leads')
     .select('id, full_name, phone, interested_in, budget_min, budget_max, location_preference, status, metadata, assigned_to')
     .eq('organization_id', profile.organization_id)
-    .eq('phone', data.phone)
+    .eq('phone', normalizedPhone)
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle() as { data: { id: string; full_name: string; phone: string; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; status: string; metadata: Record<string, unknown> | null; assigned_to: string | null } | null; error: unknown }
@@ -1261,7 +1270,7 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     const { error: updateError } = await ctx.supabase.from('leads').update({
       full_name: data.full_name,
       email: data.email || undefined,
-      alternate_phone: data.alternate_phone || undefined,
+      alternate_phone: normalizedAlternatePhone || undefined,
       interested_in: newRequirements.interested_in,
       budget_min: newRequirements.budget_min,
       budget_max: newRequirements.budget_max,
@@ -1311,9 +1320,9 @@ export async function createLeadAction(input: CreateLeadInput): Promise<ActionRe
     organization_id: profile.organization_id,
     branch_id: ctx.branchId,
     full_name: data.full_name,
-    phone: data.phone,
+    phone: normalizedPhone,
     email: data.email || null,
-    alternate_phone: data.alternate_phone || null,
+    alternate_phone: normalizedAlternatePhone || null,
     source: data.is_referral ? 'referral' : data.source,
     referred_by_name: referralFields.referredByName,
     referred_by_relation: referralFields.referredByRelation,

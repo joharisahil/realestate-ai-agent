@@ -6,12 +6,13 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  User, Phone, Mail, MapPin, IndianRupee,
+  User, Mail, MapPin, IndianRupee,
   X, Loader2, ChevronDown, CheckCircle2,
 } from 'lucide-react'
 import { createLeadAction, searchReferrerLeads, type ReferrerLeadSearchResult } from '@/modules/leads/actions'
 import { createLeadSchema, type CreateLeadInput } from '@/modules/leads/schemas'
 import { cn } from '@/lib/utils'
+import { IndiaPhoneInput } from '@/components/ui/india-phone-input'
 
 const SOURCES = [
   { value: 'manual', label: '✍️ Manual Entry' },
@@ -55,6 +56,7 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
     reset,
     watch,
     setValue,
+    trigger,
   } = useForm<CreateLeadInput>({
     resolver: zodResolver(createLeadSchema),
     defaultValues: {
@@ -221,16 +223,7 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
           <label className="text-sm font-medium text-slate-700" htmlFor="phone">
             Phone <span className="text-rose-500">*</span>
           </label>
-          <div className="relative">
-            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input
-              id="phone"
-              type="tel"
-              placeholder="+91 98765 43210"
-              className="input-field pl-10"
-              {...register('phone')}
-            />
-          </div>
+          <IndiaPhoneInput id="phone" value={watch('phone') || ''} onChange={(value) => setValue('phone', value, { shouldDirty: true, shouldValidate: true })} onBlur={() => void trigger('phone')} required inputClassName="min-w-0 flex-1 bg-transparent px-3 py-3 text-slate-900 outline-none" />
           {errors.phone && <p className="text-red-400 text-xs">{errors.phone.message}</p>}
         </div>
 
@@ -239,16 +232,7 @@ export default function CreateLeadForm({ onClose }: CreateLeadFormProps) {
           <label className="text-sm font-medium text-slate-700" htmlFor="alternate_phone">
             Alternate Phone
           </label>
-          <div className="relative">
-            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-            <input
-              id="alternate_phone"
-              type="tel"
-              placeholder="+91 98765 00000"
-              className="input-field pl-10"
-              {...register('alternate_phone')}
-            />
-          </div>
+          <IndiaPhoneInput id="alternate_phone" value={watch('alternate_phone') || ''} onChange={(value) => setValue('alternate_phone', value, { shouldDirty: true, shouldValidate: true })} onBlur={() => void trigger('alternate_phone')} placeholder="98765 00000" inputClassName="min-w-0 flex-1 bg-transparent px-3 py-3 text-slate-900 outline-none" />
         </div>
 
         {/* Email */}

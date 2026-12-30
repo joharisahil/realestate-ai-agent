@@ -5,6 +5,7 @@ import { PhoneParserService } from '@/services/phone-parser.service'
 import { enqueueLead } from '@/services/queue.service'
 import { NotificationService } from '@/services/notification.service'
 import { LeadAssignmentService } from '@/services/lead-assignment.service'
+import { normalizeIndiaPhone } from '@/lib/phone'
 
 // ─── GET HANDLER: INSTAGRAM WEBHOOK VERIFICATION ────────────────────────────
 export async function GET(request: NextRequest) {
@@ -119,7 +120,8 @@ export async function POST(request: NextRequest) {
         console.log(`💬 DM Received from User ${senderId}: "${messageText}"`)
 
         // 3. Extract and normalize phone numbers from chat text
-        const extractedPhone = PhoneParserService.extractAndNormalize(messageText)
+        const rawExtractedPhone = PhoneParserService.extractAndNormalize(messageText)
+        const extractedPhone = rawExtractedPhone ? normalizeIndiaPhone(rawExtractedPhone) : null
 
         if (extractedPhone) {
           console.log(`📱 Extracted Phone number: ${extractedPhone}`)

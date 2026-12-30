@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { normalizeIndiaPhone } from '@/lib/phone'
 import { enqueueLead } from '@/services/queue.service'
 import { sendAfterHoursCallQueueTemplate, sendInboundWelcomeWhatsApp } from '@/services/whatsapp/whatsapp.service'
 import { initiateAinvoxCall } from '@/services/ainvox.service'
@@ -85,7 +86,8 @@ function nestedPayload(payload: InboundPayload): InboundPayload {
 async function handleInbound(request: NextRequest) {
   const payload = nestedPayload(await parsePayload(request))
   console.log('1. Payload parsed:', payload)
-  const callerPhone = normalizePhone(payload.callerId || payload.caller_id || payload.from || payload.from_number || payload.caller || payload.callerNumber || payload.caller_number || payload.phone)
+  const rawCallerPhone = normalizePhone(payload.callerId || payload.caller_id || payload.from || payload.from_number || payload.caller || payload.callerNumber || payload.caller_number || payload.phone)
+  const callerPhone = rawCallerPhone ? normalizeIndiaPhone(rawCallerPhone) : null
   console.log('2. Caller Phone:', callerPhone)
   const dialedNumber = normalizePhone(payload.phoneNumber || payload.phone_number || payload.to || payload.to_number || payload.calledNumber || payload.called_number || payload.virtualNumber || payload.destination || payload.did)
   console.log('3. Dialed Number:', dialedNumber)

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { normalizeIndiaPhone } from '@/lib/phone'
 import { cookies } from 'next/headers'
 import { ACTIVE_BRANCH_COOKIE, LEGACY_ACTIVE_BRANCH_COOKIE } from '@/modules/branches/context'
 import { isSuperadmin } from '@/lib/permissions'
@@ -72,7 +73,7 @@ export async function signUpAction(input: SignUpInput): Promise<ActionResult> {
         organization_id: org.id,
         full_name,
         email,
-        phone: phone || null,
+        phone: phone ? normalizeIndiaPhone(phone) : null,
         role: 'admin',
         is_available: true,
         is_active: true,

@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { normalizeIndiaPhone } from '@/lib/phone'
 import type { ActionResult, Profile } from '@/types'
 import { isManagerLike, isAdminLike } from '@/lib/permissions'
 import { getBranchContext } from '@/modules/branches/context'
@@ -19,7 +20,7 @@ function normalizeProfileRole(roleKey: string): string {
 }
 
 function normalizePhone(phone?: string | null): string {
-  return typeof phone === 'string' ? phone.replace(/\D/g, '') : ''
+  return typeof phone === 'string' ? normalizeIndiaPhone(phone).replace(/\D/g, '') : ''
 }
 
 function normalizeEmail(email?: string | null): string {
@@ -243,6 +244,7 @@ export async function addTeamMemberAction(input: {
 }): Promise<ActionResult> {
   try {
     if (typeof input.phone !== 'string') return { success: false, error: 'Enter a valid phone number.' }
+    const normalizedPhone = input.phone ? normalizeIndiaPhone(input.phone) : ''
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Not authenticated' }
@@ -293,7 +295,7 @@ export async function addTeamMemberAction(input: {
       if (!targetBranch) return { success: false, error: 'Select an active branch in your organization.' }
     }
 
-    if (await hasDuplicateOrganizationPhone(adminClient, currentUserProfile.organization_id, input.phone)) {
+    if (await hasDuplicateOrganizationPhone(adminClient, currentUserProfile.organization_id, normalizedPhone)) {
       return { success: false, error: 'This phone number is already registered to another user in your organization.' }
     }
     const normalizedEmail = normalizeEmail(input.email)
@@ -334,7 +336,7 @@ export async function addTeamMemberAction(input: {
         organization_id: currentUserProfile.organization_id,
         full_name: input.full_name,
         email: normalizedEmail,
-        phone: input.phone || null,
+        phone: normalizedPhone || null,
         role_id: assignedRole.id,
         role: normalizeProfileRole(assignedRole.role_key),
         branch_id: targetBranchId,
@@ -433,7 +435,8 @@ export async function updateManagedUserAction(
       return { success: false, error: 'Only a superadmin can edit a Superadmin user.' }
     }
     if (!context.isSuperadmin && target.branch_id !== context.profile.branch_id) return { success: false, error: 'You can only manage users in your branch.' }
-    if (phone !== undefined && await hasDuplicateOrganizationPhone(context.admin, context.profile.organization_id, phone, memberId)) {
+    const normalizedPhone = phone === undefined || phone === null ? phone : normalizeIndiaPhone(phone)
+    if (normalizedPhone !== undefined && normalizedPhone !== null && await hasDuplicateOrganizationPhone(context.admin, context.profile.organization_id, normalizedPhone, memberId)) {
       return { success: false, error: 'This phone number is already registered to another user in your organization.' }
     }
     const normalizedEmail = email === undefined ? undefined : normalizeEmail(email)
@@ -474,7 +477,7 @@ export async function updateManagedUserAction(
         role: normalizeProfileRole(role.role_key),
         branch_id: targetBranchId,
         is_active: isActive,
-        ...(phone !== undefined ? { phone: phone?.trim() || null } : {}),
+        ...(phone !== undefined ? { phone: normalizedPhone?.trim() || null } : {}),
         ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
       } as never)
       .eq('id', memberId).eq('organization_id', context.profile.organization_id)

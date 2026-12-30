@@ -5,9 +5,10 @@ import { useRouter } from 'next/navigation'
 import { CheckCircle2, Loader2, X } from 'lucide-react'
 import { createLeadSchema, type CreateLeadInput } from '@/modules/leads/schemas'
 import { createWalkInLead, type WalkInActionType } from '@/modules/reception/actions'
+import { IndiaPhoneInput } from '@/components/ui/india-phone-input'
 
 const initialValues: CreateLeadInput = {
-  full_name: '', phone: '', email: '', source: 'manual', status: 'new', priority: 'medium', is_referral: false,
+  full_name: '', phone: '', email: '', source: 'manual', status: 'new', priority: 'medium', priority_call: false, is_referral: false,
   interested_in: '', budget_min: undefined, budget_max: undefined, location_preference: '', notes: '',
 }
 
@@ -51,7 +52,7 @@ export default function WalkInLeadModal({ open, onClose }: { open: boolean; onCl
         <header className="mb-5 flex items-start justify-between gap-4"><div><h2 id="walk-in-title" className="text-xl font-semibold text-slate-900">Add Walk-in Lead</h2><p className="mt-1 text-sm text-slate-500">Capture the visitor&apos;s contact details and property needs.</p></div><button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button></header>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-1 text-sm font-medium text-slate-700">Full name<input autoFocus value={values.full_name} onChange={(e) => update('full_name', e.target.value)} className="input-field" /></label>
-          <label className="space-y-1 text-sm font-medium text-slate-700">Phone<input type="tel" value={values.phone} onChange={(e) => update('phone', e.target.value)} className="input-field" /></label>
+          <label className="space-y-1 text-sm font-medium text-slate-700">Phone<IndiaPhoneInput value={values.phone} onChange={(phone) => update('phone', phone)} inputClassName="min-w-0 flex-1 bg-transparent px-3 py-3 text-slate-900 outline-none" /></label>
           <label className="space-y-1 text-sm font-medium text-slate-700">Email (optional)<input type="email" value={values.email || ''} onChange={(e) => update('email', e.target.value)} className="input-field" /></label>
           <label className="space-y-1 text-sm font-medium text-slate-700">Interested in<input value={values.interested_in || ''} onChange={(e) => update('interested_in', e.target.value)} placeholder="2BHK apartment" className="input-field" /></label>
           <label className="space-y-1 text-sm font-medium text-slate-700">Budget from<input type="number" min="0" value={values.budget_min ?? ''} onChange={(e) => update('budget_min', e.target.value === '' ? undefined : Number(e.target.value))} className="input-field" /></label>

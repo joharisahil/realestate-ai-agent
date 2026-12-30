@@ -7,6 +7,7 @@ import { LeadAssignmentService } from '@/services/lead-assignment.service'
 import { CallService } from '@/services/call.service'
 import { enqueueLead } from '@/services/queue.service'
 import type { ActionResult } from '@/types'
+import { normalizeIndiaPhone } from '@/lib/phone'
 
 export type WalkInActionType = 'lead_only' | 'auto_call'
 
@@ -57,7 +58,7 @@ async function updateVisitorStatus(input: VisitorStatusInput, status: 'visited' 
   if (!visitorLogId) {
     // Expected visitors sourced from followups may not have a visitor_logs row yet.
     const { data: assignedAgent } = input.agentId
-      ? await supabase.from('profiles').select('id').eq('id', input.agentId).eq('organization_id', profile.organization_id).maybeSingle()
+      ? await supabase.from('profiles').select('id').eq('id', input.agentId).eq('organization_id', profile.organization_id).maybeSingle() as { data: { id: string } | null }
       : { data: null }
     const insertPayload: Record<string, unknown> = {
       organization_id: profile.organization_id,
@@ -131,10 +132,12 @@ export async function createWalkInLead(
   if (!role?.permissions?.can_view_reception) return { success: false, error: 'You do not have permission to create reception leads.' }
 
   const data = parsed.data
+  const normalizedPhone = normalizeIndiaPhone(data.phone)
+  const normalizedAlternatePhone = data.alternate_phone ? normalizeIndiaPhone(data.alternate_phone) : ''
   const { data: existingLead, error: duplicateLookupError } = await supabase.from('leads')
     .select('id, full_name, assigned_to, interested_in, budget_min, budget_max, location_preference, branch_id')
     .eq('organization_id', profile.organization_id)
-    .eq('phone', data.phone)
+    .eq('phone', normalizedPhone)
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle() as { data: { id: string; full_name: string; assigned_to: string | null; interested_in: string | null; budget_min: number | null; budget_max: number | null; location_preference: string | null; branch_id: string | null } | null; error: { message: string } | null }
@@ -157,7 +160,7 @@ export async function createWalkInLead(
     const { error: updateError } = await supabase.from('leads').update({
       full_name: data.full_name,
       email: data.email || undefined,
-      alternate_phone: data.alternate_phone || undefined,
+      alternate_phone: normalizedAlternatePhone || undefined,
       interested_in: newRequirements.interested_in,
       budget_min: newRequirements.budget_min,
       budget_max: newRequirements.budget_max,
@@ -205,9 +208,9 @@ export async function createWalkInLead(
     organization_id: profile.organization_id,
     branch_id: profile.branch_id,
     full_name: data.full_name,
-    phone: data.phone,
+    phone: normalizedPhone,
     email: data.email || null,
-    alternate_phone: data.alternate_phone || null,
+    alternate_phone: normalizedAlternatePhone || null,
     source: 'manual',
     status: data.status,
     priority: data.priority,

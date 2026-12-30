@@ -4,6 +4,7 @@ import { autoAssignAgent } from '@/modules/leads/actions'
 import { enqueueLead } from '@/services/queue.service'
 import { NotificationService } from '@/services/notification.service'
 import { LeadAssignmentService } from '@/services/lead-assignment.service'
+import { normalizeIndiaPhone } from '@/lib/phone'
 
 // ─── GET HANDLER: META/FACEBOOK WEBHOOK VERIFICATION ────────────────────────
 export async function GET(request: NextRequest) {
@@ -227,7 +228,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const cleanedPhone = cleanPhone(phone)
+    const cleanedPhone = normalizeIndiaPhone(cleanPhone(phone))
     if (cleanedPhone.length < 7) {
       return NextResponse.json(
         { error: 'Invalid phone number format extracted.', parsedPhone: cleanedPhone },

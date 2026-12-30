@@ -1,10 +1,11 @@
 'use client'
 
-import { FormEvent, useState, useTransition } from 'react'
+import { FormEvent, useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Edit3, LoaderCircle, Plus, Power } from 'lucide-react'
 import { createBranch, setDefaultBranch, toggleBranchActive, updateBranch, type BranchInput } from '@/modules/branches/actions'
 import type { Branch } from '@/types'
+import { IndiaPhoneInput } from '@/components/ui/india-phone-input'
 
 type FormValues = {
   name: string; address: string; phone: string; map_url: string; business_days: string[]
@@ -41,17 +42,31 @@ export default function BranchManager({ initialBranches }: { initialBranches: Br
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<FormValues>(DEFAULT_FORM)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [nameError, setNameError] = useState('')
   const [pending, startTransition] = useTransition()
 
-  function startCreate() { setEditingId(null); setForm(DEFAULT_FORM); setMessage(null) }
-  function startEdit(branch: Branch) { setEditingId(branch.id); setForm(branchToForm(branch)); setMessage(null) }
+  useEffect(() => setBranches(initialBranches), [initialBranches])
+
+  function startCreate() { setEditingId(null); setForm(DEFAULT_FORM); setMessage(null); setNameError('') }
+  function startEdit(branch: Branch) { setEditingId(branch.id); setForm(branchToForm(branch)); setMessage(null); setNameError('') }
   function updateField<K extends keyof FormValues>(key: K, value: FormValues[K]) { setForm(previous => ({ ...previous, [key]: value })) }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setMessage(null)
+    const trimmedName = form.name.trim()
+    const duplicateName = branches.some(branch => branch.id !== editingId && branch.name.trim() === trimmedName)
+    if (duplicateName) {
+      setNameError('A branch with this name already exists. Please choose a different name.')
+      return
+    }
+    setNameError('')
     startTransition(async () => {
       const result = editingId ? await updateBranch(editingId, toInput(form)) : await createBranch(toInput(form))
-      if (!result.success) { setMessage({ ok: false, text: result.error }); return }
+      if (!result.success) {
+        if (result.error.toLowerCase().includes('branch with this name')) setNameError(result.error)
+        else setMessage({ ok: false, text: result.error })
+        return
+      }
       setMessage({ ok: true, text: result.message || 'Saved branch.' })
       router.refresh()
       if (!editingId) { setForm(DEFAULT_FORM); setEditingId(null) }
@@ -70,8 +85,8 @@ export default function BranchManager({ initialBranches }: { initialBranches: Br
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
       <div className="mb-5 flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-slate-900">{editingId ? 'Edit branch' : 'Create branch'}</h2><p className="mt-1 text-sm text-slate-500">Manage branch operations and routing defaults.</p></div>{editingId && <button type="button" onClick={startCreate} className="text-sm font-medium text-blue-600">New branch</button>}</div>
       <form onSubmit={submit} className="space-y-4">
-        <label className="block text-sm font-medium text-slate-700">Branch name<input required value={form.name} onChange={e => updateField('name', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label>
-        <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium text-slate-700">Phone<input value={form.phone} onChange={e => updateField('phone', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label><label className="text-sm font-medium text-slate-700">Map URL<input type="url" value={form.map_url} onChange={e => updateField('map_url', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label></div>
+        <label className="block text-sm font-medium text-slate-700">Branch name<input required value={form.name} onChange={e => { updateField('name', e.target.value); setNameError('') }} aria-invalid={Boolean(nameError)} className={`mt-1 block w-full rounded-lg border px-3 py-2 text-slate-900 ${nameError ? 'border-red-300' : 'border-slate-300'}`} />{nameError && <span role="alert" className="mt-1 block text-xs font-normal text-red-600">{nameError}</span>}</label>
+        <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium text-slate-700">Phone<span className="mt-1 block"><IndiaPhoneInput value={form.phone} onChange={phone => updateField('phone', phone)} inputClassName="min-w-0 flex-1 bg-transparent px-3 py-2 text-slate-900 outline-none" /></span></label><label className="text-sm font-medium text-slate-700">Map URL<input type="url" value={form.map_url} onChange={e => updateField('map_url', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label></div>
         <label className="block text-sm font-medium text-slate-700">Address<textarea rows={2} value={form.address} onChange={e => updateField('address', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label>
         <fieldset><legend className="mb-2 text-sm font-medium text-slate-700">Business days</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{DAYS.map(day => <label key={day} className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={form.business_days.includes(day)} onChange={e => updateField('business_days', e.target.checked ? [...form.business_days, day] : form.business_days.filter(value => value !== day))} className="rounded border-slate-300 text-blue-600" />{day.slice(0, 3)}</label>)}</div></fieldset>
         <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium text-slate-700">Opening time<input type="time" required value={form.start} onChange={e => updateField('start', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label><label className="text-sm font-medium text-slate-700">Closing time<input type="time" required value={form.end} onChange={e => updateField('end', e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900" /></label></div>
