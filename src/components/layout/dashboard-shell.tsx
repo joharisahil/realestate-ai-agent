@@ -8,6 +8,7 @@ import Link from 'next/link'
 import BranchSwitcher, { type BranchOption } from '@/components/branches/branch-switcher'
 import { createClient } from '@/lib/supabase/client'
 import PostCallWrapUpModal from '@/components/calls/post-call-wrap-up-modal'
+import AvailabilityToggle from '@/components/layout/availability-toggle'
 
 interface DashboardShellProps {
   children: React.ReactNode
@@ -16,6 +17,7 @@ interface DashboardShellProps {
   userEmail: string
   orgName: string
   avatarUrl: string | null
+  isAvailable: boolean
   userRole: string
   isSuperadmin?: boolean
   branches?: BranchOption[]
@@ -37,6 +39,7 @@ export default function DashboardShell({
   userEmail,
   orgName,
   avatarUrl,
+  isAvailable,
   userRole,
   isSuperadmin = false,
   branches = [],
@@ -132,7 +135,7 @@ export default function DashboardShell({
         {isReceptionist ? (
           <header className="app-header sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
             <Link href="/reception" className="text-sm font-semibold text-slate-900">Reception</Link>
-            <UserNav fullName={userName} email={userEmail} avatarUrl={avatarUrl} />
+            <div className="flex items-center gap-3"><AvailabilityToggle initialAvailable={isAvailable} userId={userId} /><UserNav fullName={userName} email={userEmail} avatarUrl={avatarUrl} /></div>
           </header>
         ) : (
           <AppHeader
@@ -141,6 +144,7 @@ export default function DashboardShell({
             userEmail={userEmail}
             orgName={orgName}
             avatarUrl={avatarUrl}
+            isAvailable={isAvailable}
             onMenuClick={() => setSidebarOpen(true)}
             branchSwitcher={isSuperadmin ? <BranchSwitcher branches={branches} activeBranchId={activeBranchId} /> : undefined}
           />

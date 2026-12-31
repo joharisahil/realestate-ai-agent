@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import {
   Users, UserCheck, Phone, Mail, Search,
@@ -203,6 +204,7 @@ export default function TeamPage({ showBranchLabel = false }: { showBranchLabel?
             const roleDetails = formatRole(member.assigned_role_name || member.assigned_role_key || member.role)
             const isEditingSelf = currentUserId === member.id
             const canEdit = isEditingSelf || isManagerLike(currentUserRole)
+            const canViewReports = ['superadmin', 'admin', 'sales_manager'].includes((currentUserRole || '').toLowerCase())
 
             return (
               <div
@@ -241,6 +243,7 @@ export default function TeamPage({ showBranchLabel = false }: { showBranchLabel?
                         Priority #{member.routing_priority || 1}
                       </span>}
                     </div>
+                    {canViewReports && <Link href={`/team/${member.id}`} className="mt-2 inline-flex text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline">View Report</Link>}
                   </div>
                 </div>
 

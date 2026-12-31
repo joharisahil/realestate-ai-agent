@@ -17,9 +17,9 @@ export default async function DashboardLayout({
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('full_name, email, avatar_url, role, role_id, branch_id, organization_id')
+    .select('full_name, email, avatar_url, role, role_id, branch_id, organization_id, is_available')
     .eq('id', user.id)
-    .single() as { data: Pick<Profile, 'full_name' | 'email' | 'avatar_url' | 'role' | 'role_id' | 'branch_id' | 'organization_id'> | null }
+    .single() as { data: Pick<Profile, 'full_name' | 'email' | 'avatar_url' | 'role' | 'role_id' | 'branch_id' | 'organization_id' | 'is_available'> | null }
 
   const branchContext = await getBranchContext()
   const branches = branchContext?.isSuperadmin && profile?.organization_id
@@ -45,6 +45,7 @@ export default async function DashboardLayout({
         isSuperadmin={branchContext?.isSuperadmin ?? false}
         branches={branches.map(branch => ({ id: branch.id, name: branch.name, is_default: branch.is_default }))}
         activeBranchId={branchContext?.branchId ?? null}
-        >{children}</DashboardShell>
+      isAvailable={profile?.is_available ?? false}
+    >{children}</DashboardShell>
   )
 }

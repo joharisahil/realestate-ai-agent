@@ -10,6 +10,7 @@ import { formatDistanceToNow } from 'date-fns'
 import { AnimatePresence, motion } from 'framer-motion'
 import UserNav from '@/components/layout/user-nav'
 import PostCallWrapUpCenter from '@/components/calls/post-call-wrap-up-center'
+import AvailabilityToggle from '@/components/layout/availability-toggle'
 
 interface AppHeaderProps {
   userId: string
@@ -17,6 +18,7 @@ interface AppHeaderProps {
   userEmail: string
   orgName: string
   avatarUrl: string | null
+  isAvailable: boolean
   onMenuClick: () => void
   branchSwitcher?: React.ReactNode
 }
@@ -51,7 +53,7 @@ const getNotificationBg = (type: string) => {
   }
 }
 
-export default function AppHeader({ userId, userName, userEmail, orgName, avatarUrl, onMenuClick, branchSwitcher }: AppHeaderProps) {
+export default function AppHeader({ userId, userName, userEmail, orgName, avatarUrl, isAvailable, onMenuClick, branchSwitcher }: AppHeaderProps) {
   const [isOpen, setIsOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const router = useRouter()
@@ -115,6 +117,7 @@ export default function AppHeader({ userId, userName, userEmail, orgName, avatar
       <div className="flex items-center gap-3">
         {branchSwitcher}
         <PostCallWrapUpCenter userId={userId} />
+        <AvailabilityToggle initialAvailable={isAvailable} userId={userId} />
         {/* Notification bell container */}
         <div className="relative" ref={dropdownRef}>
           <button
